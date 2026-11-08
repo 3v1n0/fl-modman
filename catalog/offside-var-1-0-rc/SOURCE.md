@@ -1,7 +1,7 @@
 # Offside VAR 1.0-rc
 
 - Author: Kris1982. Archive `FL27_Pes21_Offside_VAR_1.0-rc.zip` (2026-11-07).
-- Video: https://www.youtube.com/watch?v=RydBoISDx9k
+- Video: https://www.youtube.com/watch?v=RPtgnXa21W4
 - Download: from the link on the author's video page (no direct link kept here).
 - Type: Lua module + livecpk model + ReShade add-on and effect.
 
