@@ -41,7 +41,7 @@ Windows and publish. Branch `feat/ui-matchday` (from `feat/windows`). Delivery: 
 - [x] T3 S3: controls: Start apply, Right/Left, stick, X filter, LT/RT, Quit (route: inline, 845ae48)
 - [x] T4 S5: token slide and caption fade (route: inline, 845ae48); confirm settle and reduced motion pending
 - [x] T5 S6: backgrounds, credits, saved choice, L3 (route: inline, ce1a478); a Settings picker pending
-- T6 S9: Linux run here, Windows CI zip on the Ally, then ask to publish (route: inline)
+- [x] T6 S9: Linux here, Windows on the Ally, Bazzite Gaming Mode on the Ally; published v0.3.0 (359b869)
 
 ## Log
 
@@ -64,3 +64,6 @@ Windows and publish. Branch `feat/ui-matchday` (from `feat/windows`). Delivery: 
   needed (README already says so).
 - Next: owner's go to publish v0.3.0 (merge feat/windows and feat/ui-matchday to main, version bump,
   Windows zip + AppImage).
+- L8 2026-12-19 Bazzite Gaming Mode run with the real workspace found two layout bugs (pitch lines over
+  the counts, focus outline clipped); fixed (a5d53ed, 7acb99c). README screenshots from Bazzite except Add
+  mod (private folder names). Tag v0.3.0 moved to 359b869 before publishing; v0.3.0 published as Latest.
