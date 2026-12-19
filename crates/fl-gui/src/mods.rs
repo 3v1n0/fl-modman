@@ -647,29 +647,37 @@ fn board(
             MUTED,
         );
     }
+    // The field below the corner counts; lines take the height their rows need, with the
+    // spare height shared out between them.
+    let field = pitch.with_min_y(pitch.top() + 24.0);
     let f = formation::fit(
         &groups.iter().map(Vec::len).collect::<Vec<_>>(),
-        pitch.width() - S2,
-        pitch.height() - S2,
+        field.width() - S2,
+        field.height() - S1,
     );
     let mut clicked = None;
-    let line_h = pitch.height() / groups.len().max(1) as f32;
+    let per_row = (((field.width() - S2 + 8.0) / (f.cell + 8.0)).floor() as usize).max(1);
+    let row_h = f.d + 22.0;
+    let shown: Vec<Vec<usize>> = groups
+        .iter()
+        .map(|g| cap(g, f.cap, list, focused))
+        .collect();
+    let total_rows: usize = shown.iter().map(|g| g.len().div_ceil(per_row)).sum();
+    let spare = (field.height() - total_rows as f32 * row_h).max(0.0) / (shown.len() + 1) as f32;
+    let mut top = field.top() + spare;
     let mut placed: Vec<(usize, Pos2)> = Vec::new();
-    for (gi, g) in groups.iter().enumerate() {
-        let shown = cap(g, f.cap, list, focused);
-        let per_row = (((pitch.width() - S2 + 8.0) / (f.cell + 8.0)).floor() as usize).max(1);
-        let rows = shown.len().div_ceil(per_row);
-        let top = pitch.top() + gi as f32 * line_h + (line_h - rows as f32 * (f.d + 22.0)) / 2.0;
-        for (k, t) in shown.iter().enumerate() {
+    for g in &shown {
+        for (k, t) in g.iter().enumerate() {
             let (row, col) = (k / per_row, k % per_row);
-            let in_row = (shown.len() - row * per_row).min(per_row);
-            let x0 = pitch.center().x - (in_row as f32 * (f.cell + 8.0) - 8.0) / 2.0;
+            let in_row = (g.len() - row * per_row).min(per_row);
+            let x0 = field.center().x - (in_row as f32 * (f.cell + 8.0) - 8.0) / 2.0;
             let c = pos2(
                 x0 + col as f32 * (f.cell + 8.0) + f.cell / 2.0,
-                top + row as f32 * (f.d + 22.0) + f.d / 2.0,
+                top + row as f32 * row_h + f.d / 2.0,
             );
             placed.push((*t, c));
         }
+        top += g.len().div_ceil(per_row) as f32 * row_h + spare;
     }
     // Overlaps: a faint chalk line for every conflict; the focused mod's in green (it wins) or
     // red (it loses), with the number of files halfway along.
