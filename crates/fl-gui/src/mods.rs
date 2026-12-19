@@ -15,7 +15,7 @@ use crate::app::{Act, App, done};
 use crate::formation;
 use crate::input::Action;
 use crate::theme;
-use crate::ui::{self, ACCENT_INK, MUTED, Row, S1, S2, WARNING};
+use crate::ui::{self, ACCENT_INK, MUTED, S1, S2, WARNING};
 
 #[derive(Default)]
 pub struct Mods {
@@ -23,6 +23,8 @@ pub struct Mods {
     /// The "Already installed" card is expanded (collapsed by default).
     base_open: bool,
     pub filter: Filter,
+    /// How many focus indexes the base rows take this frame (they come first).
+    base_rows: usize,
     /// The mod the board caption shows and since when (for its fade).
     shown: Option<(String, std::time::Instant)>,
 }
@@ -30,7 +32,7 @@ pub struct Mods {
 /// The collapsed / expanded header of the base card: (label, meta).
 pub fn base_header(n: usize, open: bool) -> (String, String) {
     let arrow = if open { "⏷" } else { "▶" };
-    (format!("{arrow}  Already installed (base)"), format!("{n}"))
+    (format!("{arrow}  Already in the game"), format!("{n}"))
 }
 
 /// The conflicts `id` takes part in.
@@ -188,17 +190,33 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         Filter::Off => disabled.contains(&list[*i]),
     };
     let visible: Vec<usize> = (0..n).filter(shown).collect();
+    // The base comes first (it is the bottom layer: every mod loads over it); its rows take the
+    // first focus indexes, so a mod's index is the focus minus `off`.
+    let cache = app.cache.clone();
+    let installed = cache.as_ref().map(|c| c.installed()).unwrap_or_default();
+    let show_base = !installed.is_empty() && app.mods.filter == Filter::All;
+    let off = match (show_base, app.mods.base_open) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => 1 + installed.len(),
+    };
+    app.mods.base_rows = off;
     let focus = app.nav.focus;
     if app.nav.take(Action::PageUp) {
         app.nav.set_focus(focus.saturating_sub(PAGE));
     }
-    if app.nav.take(Action::PageDown) && !visible.is_empty() {
-        app.nav.set_focus((focus + PAGE).min(visible.len() - 1));
+    if app.nav.take(Action::PageDown) {
+        app.nav
+            .set_focus((focus + PAGE).min((off + visible.len()).saturating_sub(1)));
     }
-    let focus = app.nav.focus;
-    moving &= focus < visible.len();
+    let mfocus = app
+        .nav
+        .focus
+        .checked_sub(off)
+        .filter(|f| *f < visible.len());
+    moving &= mfocus.is_some();
     let mut swap = None;
-    if moving {
+    if let (true, Some(focus)) = (moving, mfocus) {
         if app.nav.take(Action::Up) && focus > 0 {
             swap = Some((focus, focus - 1));
         } else if app.nav.take(Action::Down) && focus + 1 < n {
@@ -224,8 +242,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     // List: strips in load order
     let (mut toggle, mut drop_on) = (None, None);
-    let cache = app.cache.clone();
-    let installed = cache.as_ref().map(|c| c.installed()).unwrap_or_default();
     let mut lu = ui.new_child(UiBuilder::new().id_salt("list").max_rect(list_r));
     let filter_click = list_header(&mut lu, app.mods.filter, n, enabled.len());
     if let Some(f) = filter_click {
@@ -237,12 +253,27 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .max_height(lu.available_height());
     area.show(&mut lu, |ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
+        if show_base {
+            let (r, resp) =
+                ui.allocate_exact_size(vec2(ui.available_width() - S1, ROW), Sense::click());
+            base_strip(ui, r, installed.len(), app.mods.base_open);
+            if app.nav.item(ui, &resp) {
+                app.mods.base_open ^= true;
+            }
+            for (name, kind) in installed.iter().filter(|_| app.mods.base_open) {
+                let (r, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width() - S1, ROW), Sense::click());
+                base_item(ui, r, name, kind);
+                app.nav.item(ui, &resp);
+            }
+            ui.add_space(S1);
+        }
         for (vi, &li) in visible.iter().enumerate() {
             let id = &list[li];
             let on = !disabled.contains(id);
             let pending =
                 changes.off.contains(id) || changes.on.contains(id) || changes.moved.contains(id);
-            let hot = moving && vi == focus;
+            let hot = moving && Some(vi) == mfocus;
             let (r, resp) = ui.allocate_exact_size(
                 vec2(ui.available_width() - S1, ROW),
                 Sense::click_and_drag(),
@@ -262,24 +293,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         if n == 0 {
             ui.weak("No managed mods yet: add one in Add mod.");
         }
-        if !installed.is_empty() && app.mods.filter == Filter::All {
-            ui.add_space(S1);
-            let (label, meta) = base_header(installed.len(), app.mods.base_open);
-            if Row::new(label, meta).nav(ui, &mut app.nav) {
-                app.mods.base_open ^= true;
-            }
-            for (name, kind) in installed.iter().filter(|_| app.mods.base_open) {
-                let row = Row {
-                    muted: true,
-                    ..Row::new(name, *kind)
-                };
-                row.nav(ui, &mut app.nav);
-            }
-        }
     });
 
     // Board: the focused mod, the pitch and the bench
-    let focused = visible.get(focus).map(|&li| list[li].clone());
+    let focused = mfocus
+        .and_then(|f| visible.get(f))
+        .map(|&li| list[li].clone());
     if with_board {
         let mut bu = ui.new_child(UiBuilder::new().id_salt("board").max_rect(board_r));
         if let Some(li) = board(
@@ -292,10 +311,17 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             focused.as_deref(),
         ) {
             match visible.iter().position(|v| *v == li) {
-                Some(vi) => app.nav.set_focus(vi),
+                Some(vi) => app.nav.set_focus(off + vi),
                 None => {
+                    // Shown again with every mod: the base rows come first.
                     app.mods.filter = Filter::All;
-                    app.nav.set_focus(li);
+                    let base = usize::from(!installed.is_empty());
+                    let open = if app.mods.base_open {
+                        installed.len()
+                    } else {
+                        0
+                    };
+                    app.nav.set_focus(base + open * base + li);
                 }
             }
         }
@@ -324,7 +350,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     } else if let Some((from, to)) = swap.or(drop_on).filter(|(a, b)| a != b) {
         let m = ws.state.mods.remove(from);
         ws.state.mods.insert(to, m);
-        app.nav.set_focus(to);
+        app.nav.set_focus(off + to);
         app.changed();
     }
     if apply {
@@ -398,6 +424,49 @@ fn list_header(ui: &mut Ui, f: Filter, total: usize, on: usize) -> Option<Filter
     picked
 }
 
+/// The base header strip: a block with the count, "Already in the game", open or closed.
+fn base_strip(ui: &Ui, r: Rect, n: usize, open: bool) {
+    let p = ui.painter();
+    theme::plate(p, r, ui::PANEL_HI, CUT, false);
+    let block = Rect::from_min_size(r.min, vec2(40.0, r.height()));
+    p.rect_filled(block, 0.0, ui::TEXT2);
+    let (text, count) = base_header(n, open);
+    let g = p.layout_no_wrap(count, theme::display(18.0), ACCENT_INK);
+    p.galley(block.center() - g.size() / 2.0, g, ACCENT_INK);
+    let g = p.layout_no_wrap(text, theme::display(18.0), ui::TEXT);
+    p.galley(
+        pos2(block.right() + S2, r.center().y - g.size().y / 2.0),
+        g,
+        ui::TEXT,
+    );
+}
+
+/// A base item: the kind's colour as a thin edge, the name in full colour, "in game" on the
+/// right. Not switchable: fl-modman did not install it.
+fn base_item(ui: &Ui, r: Rect, name: &str, kind: &str) {
+    let p = ui.painter();
+    let r = r.with_min_x(r.left() + S2);
+    theme::plate(p, r, ui::PLATE, CUT, false);
+    p.rect_filled(
+        Rect::from_min_size(r.min, vec2(5.0, r.height())),
+        0.0,
+        ui::kind_color(kind),
+    );
+    let tag = p.layout_no_wrap(format!("{kind}, in game"), theme::semi(13.0), MUTED);
+    let tag_x = r.right() - CUT - S1 - tag.size().x;
+    p.galley(pos2(tag_x, r.center().y - tag.size().y / 2.0), tag, MUTED);
+    let g = p.layout_no_wrap(name.to_owned(), theme::display(17.0), ui::TEXT2);
+    let clip = Rect::from_min_max(
+        pos2(r.left() + 5.0 + S2, r.top()),
+        pos2(tag_x - S1, r.bottom()),
+    );
+    p.with_clip_rect(clip).galley(
+        pos2(clip.left(), r.center().y - g.size().y / 2.0),
+        g,
+        ui::TEXT2,
+    );
+}
+
 /// One strip: the position block in the kind colour (grey when off), the name, a lime underline
 /// while the mod has an unapplied change, the focus-lime fill while it is being moved.
 #[allow(clippy::too_many_arguments)]
@@ -415,13 +484,13 @@ fn strip(ui: &Ui, r: Rect, pos: usize, id: &str, kind: &str, on: bool, pending: 
             ui::PANEL_HI
         },
     );
-    let num_color = if on { ACCENT_INK } else { MUTED };
+    let num_color = if on { ACCENT_INK } else { ui::TEXT2 };
     let g = p.layout_no_wrap(pos.to_string(), theme::display(18.0), num_color);
     p.galley(block.center() - g.size() / 2.0, g, num_color);
     let color = match () {
         _ if hot => ACCENT_INK,
         _ if on => ui::TEXT,
-        _ => MUTED,
+        _ => ui::TEXT2,
     };
     let max_w = r.width() - 40.0 - 2.0 * S2 - CUT;
     let g = p.layout(id.to_owned(), theme::display(18.0), color, f32::INFINITY);
@@ -467,6 +536,14 @@ fn board(
         ctx.request_repaint();
     }
     let cap_h = 64.0;
+    if focused.is_none() && app.nav.focus < app.mods.base_rows {
+        let n = app.cache.as_ref().map_or(0, |c| c.installed().len());
+        let g = p.layout_no_wrap("Already in the game".into(), theme::display(24.0), ui::TEXT);
+        p.galley(inner.min, g, ui::TEXT);
+        let text = format!("{n} item(s) fl-modman did not install. They stay under every mod.");
+        let g = p.layout(text, theme::semi(14.0), ui::TEXT2, inner.width());
+        p.galley(pos2(inner.left(), inner.top() + 32.0), g, ui::TEXT2);
+    }
     if let Some(id) = focused {
         let li = list.iter().position(|m| m == id).unwrap_or(0);
         let k = kind(app, id);
@@ -767,7 +844,7 @@ mod tests {
         let (label, meta) = base_header(12, false);
         assert_eq!(
             (label.as_str(), meta.as_str()),
-            ("▶  Already installed (base)", "12")
+            ("▶  Already in the game", "12")
         );
         assert!(base_header(12, true).0.starts_with('⏷'));
     }
