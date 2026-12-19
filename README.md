@@ -118,7 +118,9 @@ rar archives need `7z`, `7zz`, `unrar` or `bsdtar` on the system; zip and 7z wor
 1. Download `fl-modman-<version>-windows-x86_64.zip` from
    [Releases](https://github.com/NoRoboto/fl-modman/releases/latest) and check it in PowerShell:
    `(Get-FileHash fl-modman-<version>-windows-x86_64.zip).Hash` must match the `.sha256` file.
-2. Extract it anywhere and run `fl-modman-gui.exe`. `fl-modman.exe` is the CLI.
+2. Extract it anywhere and run `fl-modman-gui.exe`. `fl-modman.exe` is the CLI. The GUI needs
+   OpenGL 2.0 or newer, which any GPU driver provides; a VM with only the basic display adapter
+   can still use the CLI.
 
 Detection looks in `~\Games`, `C:\Games`, `D:\Games`, the Desktop and the Steam libraries; you can
 also browse to the game folder yourself. Game settings are read from
