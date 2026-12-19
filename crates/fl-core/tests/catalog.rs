@@ -44,8 +44,8 @@ fn every_catalog_manifest_loads() {
         assert!(!pkg.puts.is_empty(), "{id}: no puts");
         pkgs.insert(id, pkg);
     }
-    assert_eq!(pkgs.len(), 21, "catalog size: {:?}", pkgs.keys());
-    // All twenty-one enabled at once still build on the synthetic FL27 tree (conflicts are reported).
+    assert_eq!(pkgs.len(), 22, "catalog size: {:?}", pkgs.keys());
+    // All twenty-two enabled at once still build on the synthetic FL27 tree (conflicts are reported).
     let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fl27-game");
     let base = Snapshot::scan(&game, &target).unwrap();
     let list: Vec<String> = pkgs.keys().cloned().collect();
