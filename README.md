@@ -2,7 +2,7 @@
 
 # fl-modman
 
-**Mods for SP Football Life 2027 on Linux, without the mess.** You keep one list of mods.
+**Mods for SP Football Life 2027 on Linux and Windows, without the mess.** You keep one list of mods.
 fl-modman works out what to copy and which `sider.ini` lines to add, shows you the plan,
 applies it, and can undo any apply. Made to be driven with a gamepad, from Steam Gaming Mode.
 
@@ -25,7 +25,7 @@ applies it, and can undo any apply. Made to be driven with a gamepad, from Steam
 
 </div>
 
-<img src="media/tour.webp" width="100%" alt="The five tabs of the GUI in turn: the mod list, the file picker, the history of applies, the game settings and the disk usage">
+<img src="media/tour.webp" width="100%" alt="A tour of My mods: the focus walks the load order and the pitch follows it, a mod goes to the bench and back, the filter, a new background and the apply confirm">
 
 ## Tested on
 
@@ -36,18 +36,20 @@ applies it, and can undo any apply. Made to be driven with a gamepad, from Steam
 
 ## One list, the lower mod wins
 
-<img src="media/my-mods.png" width="100%" alt="My mods: five mods, each with an ON switch, its type and file count, and a warning that next-gen-graphics overrides 635 files of ultra-hdgraphic">
+<img src="media/my-mods.webp" width="100%" alt="My mods: the load order as coloured strips with the game base first, the pitch with each switched-on mod as a token by kind, a red arc where pre-match-screen-1st-attempt loses 13 files, the bench, and the pending changes beside Apply">
 
 **Every mod you add goes on one ordered list.** When two mods touch the same file, the lower one
-wins, and the conflict is shown on both. Switch a mod off, move it up or down, press
-**Apply changes**: nothing is written until you see the plan.
+wins. The pitch beside the list shows every switched-on mod as a player and the switched-off ones
+on the bench; an arc joins two mods that overlap, red or green with the number of files for the
+mod you are on. Switch a mod off, move it up or down, press **Start** (or **Apply changes**):
+nothing is written until you see the plan.
 
 It knows the five kinds of FL27 mod: livecpk folders, Lua modules, stadiums, `download/*.cpk`
 replacements and loose files in the game folder.
 
 ## Add a mod
 
-<img src="media/add-mod.png" width="100%" alt="Add mod: a file picker in the Downloads folder with a zip, a rar and an extracted mod folder">
+<img src="media/add-mod.webp" width="100%" alt="Add mod: a file picker in a Downloads folder with zip and rar mods, and the Up one folder and Import this folder buttons">
 
 Pick a zip, 7z or rar, or a folder you already extracted. fl-modman finds the mod inside, works out
 its type and adds it at the bottom of the list. Mods with odd layouts take a small
@@ -56,7 +58,7 @@ its type and adds it at the bottom of the list. Mods with odd layouts take a sma
 
 ## Every apply can be undone
 
-<img src="media/history.png" width="100%" alt="History: generations 12 back to 8, each with the mods it applied and how long ago">
+<img src="media/history.webp" width="100%" alt="History: generation 1 with the mods it applied and how long ago, and Go back to this">
 
 **Each Apply is a numbered generation.** Pick one and press **Go back to this** to return to it,
 files and mod list included. A game update or a file you changed by hand is detected as drift, and
@@ -64,14 +66,14 @@ fl-modman asks before it touches anything.
 
 ## Game settings
 
-<img src="media/settings.png" width="100%" alt="Game settings: resolution, fullscreen and HDR, then frame rate in game and in replays">
+<img src="media/settings.webp" width="100%" alt="Game settings: the Look card with the palette and the background; the game settings follow when the workspace has the game folder">
 
 Resolution, fullscreen, HDR, frame rates and the rendering options, edited straight in the game's
 `settings.dat`, so you don't need the Windows settings tool under Proton. A backup is made first.
 
 ## Storage
 
-<img src="media/storage.png" width="100%" alt="Storage: workspace totals (mods 13.4 GiB, 4.6 GiB only in the workspace, 577.8 MiB of game files kept for undo, 14.0 GiB total) and each mod with its size and how much it shares with the game">
+<img src="media/storage.webp" width="100%" alt="Storage: workspace totals and each mod with its size and how much it shares with the game">
 
 The **Storage** tab (and `fl-modman usage`) shows how much space each mod takes, how much of it is
 shared with the game, and what the workspace holds in total. **Free** lists the mods that are
