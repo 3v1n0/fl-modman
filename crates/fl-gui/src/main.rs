@@ -47,11 +47,14 @@ fn main() -> eframe::Result<()> {
         .and_then(|s| s.parse().ok());
     let scale = scale.filter(|s| (0.5..=4.0).contains(s)).unwrap_or(1.6);
     let fullscreen = fullscreen.unwrap_or_else(|| steam_ui(|k| std::env::var_os(k)));
-    let viewport = ViewportBuilder::default()
+    let mut viewport = ViewportBuilder::default()
         .with_title("fl-modman")
-        .with_inner_size([1200.0, 750.0])
         .with_fullscreen(fullscreen)
         .with_maximized(!fullscreen);
+    // A starting size only for a window: on Windows it made a fullscreen start keep that size.
+    if !fullscreen {
+        viewport = viewport.with_inner_size([1200.0, 750.0]);
+    }
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -61,6 +64,11 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             ui::install(&cc.egui_ctx);
+            if fullscreen {
+                // Asked again once the window exists: Windows ignores it at creation.
+                cc.egui_ctx
+                    .send_viewport_cmd(eframe::egui::ViewportCommand::Fullscreen(true));
+            }
             Ok(Box::new(app::App::new(cc.egui_ctx.clone(), ws, scale)))
         }),
     )
