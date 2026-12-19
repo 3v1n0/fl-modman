@@ -7,6 +7,7 @@ fl-modman works out what to copy and which `sider.ini` lines to add, shows you t
 applies it, and can undo any apply. Made to be driven with a gamepad, from Steam Gaming Mode.
 
 [![Linux](media/badges/linux.svg)](#install)
+[![Windows](media/badges/windows.svg)](#install)
 [![Proton](media/badges/proton.svg)](#install)
 [![FL27 only](media/badges/fl27.svg)](#tested-on)
 [![Rust](media/badges/rust.svg)](Cargo.toml)
