@@ -668,7 +668,9 @@ fn board(
     }
     for (t, c) in placed {
         let fill = kinds.get(t).map_or(ui::TEXT2, |k| ui::kind_color(k));
-        if let Some(li) = token(ui, &ctx, t, c, f.d, list, changes, focused, true, fill) {
+        if let Some(li) = token(
+            ui, &ctx, t, c, f.d, list, changes, focused, true, fill, f.cell,
+        ) {
             clicked = Some(li);
         }
     }
@@ -684,13 +686,15 @@ fn board(
         .filter(|i| disabled.contains(&list[*i]))
         .collect();
     let d = f.d.min(28.0);
-    let per_row = (((bench.width() - 64.0) / (f.cell.min(54.0) + 6.0)).floor() as usize).max(1);
+    // Wide enough for a short name under each token.
+    let cell = 76.0;
+    let per_row = (((bench.width() - 64.0) / (cell + 6.0)).floor() as usize).max(1);
     let shown = cap(&off, per_row * 2, list, focused);
     let rows = shown.len().div_ceil(per_row).max(1) as f32;
     for (k, t) in shown.iter().enumerate() {
         let (row, col) = (k / per_row, k % per_row);
         let c = pos2(
-            bench.left() + 56.0 + col as f32 * (f.cell.min(54.0) + 6.0) + d / 2.0,
+            bench.left() + 56.0 + col as f32 * (cell + 6.0) + cell / 2.0,
             bench.center().y - (rows - 1.0) * (d + 4.0) / 2.0 + row as f32 * (d + 8.0),
         );
         if let Some(li) = token(
@@ -704,6 +708,7 @@ fn board(
             focused,
             false,
             ui::PANEL_HI,
+            cell,
         ) {
             clicked = Some(li);
         }
@@ -744,6 +749,7 @@ fn token(
     focused: Option<&str>,
     on_pitch: bool,
     fill: Color32,
+    label_w: f32,
 ) -> Option<usize> {
     let p = ui.painter().clone();
     if li > list.len() {
@@ -785,7 +791,13 @@ fn token(
         p.galley(c - g.size() / 2.0, g, color);
     }
     if ring.is_some() {
-        let g = p.layout_no_wrap(formation::short(id), theme::semi(11.0), ui::TEXT);
+        let g = fitted(
+            &p,
+            &formation::short(id),
+            theme::semi(11.0),
+            ui::TEXT,
+            label_w,
+        );
         p.galley(
             pos2(c.x - g.size().x / 2.0, c.y + d / 2.0 + 3.0),
             g,
@@ -795,6 +807,30 @@ fn token(
     let r = Rect::from_center_size(c, vec2(d + 6.0, d + 6.0));
     let resp = ui.interact(r, ui.make_persistent_id(("tok", id)), Sense::click());
     resp.on_hover_text(id).clicked().then_some(li)
+}
+
+/// `text` on one line, cut with "…" to `max_w`.
+fn fitted(
+    p: &eframe::egui::Painter,
+    text: &str,
+    font: eframe::egui::FontId,
+    color: Color32,
+    max_w: f32,
+) -> std::sync::Arc<eframe::egui::Galley> {
+    let g = p.layout_no_wrap(text.to_owned(), font.clone(), color);
+    if g.size().x <= max_w {
+        return g;
+    }
+    let mut t: Vec<char> = text.chars().collect();
+    while t.len() > 1 {
+        t.pop();
+        let s: String = t.iter().collect::<String>() + "…";
+        let g = p.layout_no_wrap(s, font.clone(), color);
+        if g.size().x <= max_w {
+            return g;
+        }
+    }
+    p.layout_no_wrap("…".into(), font, color)
 }
 
 /// The substitution board: Off, On and Moved, each only when it has a mod.
