@@ -174,9 +174,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let changes = formation::changes(&enabled, &applied);
     let n = list.len();
 
-    if app.nav.take(Action::Background) {
-        app.bg = (app.bg + 1) % theme::BACKGROUNDS.len();
-    }
     let mut moving = app.mods.moving;
     if app.nav.take(Action::Filter) && !moving {
         app.mods.filter = app.mods.filter.next();

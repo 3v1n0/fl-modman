@@ -26,9 +26,12 @@ one; otherwise it shows **Pick game**.
 | D-pad / left stick | arrows | move the focus (stick dead zone 0.5; repeat after 400 ms, then every 150 ms) |
 | A | Enter | activate |
 | B | Escape / Backspace | back, cancel, dismiss the banner, up one folder |
-| X | Space | toggle the focused mod |
+| — | Space | toggle the focused mod (A does it on My mods) |
+| X | F | My mods: show all, only the switched-on or only the switched-off mods |
+| LT / RT | [ / ] | a page of rows up or down |
+| L3 | G | next background photograph (kept for the next start) |
 | Y | M | move mode: Up/Down carry the mod, A/B/Y drop it |
-| Start | S | jump between a long list and its action column (Right from a list row and Left from a button also jump, unless the row uses Left/Right itself, e.g. a stepper) |
+| Start | S | on My mods: apply (the confirm lists what goes off, on and moved); elsewhere: jump between a long list and its action column (Right from a list row and Left from a button also jump, unless the row uses Left/Right itself, e.g. a stepper) |
 | L1 / R1 | Q / E, PageUp / PageDown | previous / next tab |
 
 Mouse and touch use the widgets directly; drag a mod by its ☰ handle to reorder. The hint bar at the
@@ -43,9 +46,10 @@ Handheld-first: a 7" 1080p screen at arm's length, dark theme. Screens use only 
 |---|---|
 | Spacing | `S1` 8, `S2` 16, `S3` 24, `S4` 32 |
 | Text | `TITLE` 26, `BODY` 20, `HINT` 16 |
-| Colours | background `#101216`, surface `#21252D`, accent `#5AB4FF`, warning `#FFC440`, muted `#969EAC` (text `#ECEFF4`) |
-| Radius | 8 |
-| Focus ring | 3 px accent outline, the only focus indicator (hover and press look like rest) |
+| Colours | navy glass over a stadium photograph (`theme.rs`, credits in `assets/backgrounds/CREDITS.md`); white primary pill, lime focus, kind colours livecpk blue, lua green, stadium amber, download red, loose grey |
+| Type | Barlow (body), Barlow SemiBold (labels), Barlow Semi Condensed Bold (heads, tabs, numbers); bundled, OFL |
+| Radius | 10, pills on buttons and tabs |
+| Focus ring | 3 px lime outline, the only focus indicator (hover and press look like rest) |
 
 Components: **Card** (titled box), **Row** (label left, meta right, ⚠ badge lines, optional lead such as the
 toggle; `hot` = accent tint for the mod being moved / the picked generation), **Toggle** (ON/OFF pill),
@@ -96,5 +100,7 @@ installed (base)" card opens with A, one row per item).
 | `input.rs` | gilrs + keyboard → actions, stick dead zone, auto-repeat |
 | `nav.rs` | the focus layer every screen registers its widgets with |
 | `ui.rs` | design tokens and components |
+| `theme.rs` | fonts, backdrop photograph, score bug, pad glyphs, background choice |
+| `formation.rs` | My mods board: unapplied changes, token fit, short names |
 | `widgets.rs` | numeric picker, folder browser |
 | `pick.rs`, `mods.rs`, `add.rs`, `history.rs`, `settings.rs`, `storage.rs` | the six screens |

@@ -35,6 +35,35 @@ pub const BACKGROUNDS: [(&str, &str, &[u8]); 4] = [
     ),
 ];
 
+/// Where the GUI keeps its own choices: `$XDG_CONFIG_HOME` or `~/.config` on Linux,
+/// `%APPDATA%` on Windows, under `fl-modman/background`.
+fn choice_file() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|h| h.join(".config")))?;
+    Some(base.join("fl-modman").join("background"))
+}
+
+/// The background picked last time (by name, so a reordered list keeps it), else the first.
+pub fn saved_background() -> usize {
+    let name = choice_file()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default();
+    BACKGROUNDS
+        .iter()
+        .position(|b| b.0 == name.trim())
+        .unwrap_or(0)
+}
+
+/// Keeps background `i` for the next start; a failure to write only loses the choice.
+pub fn save_background(i: usize) {
+    if let Some(f) = choice_file() {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, BACKGROUNDS[i % BACKGROUNDS.len()].0);
+    }
+}
+
 /// Heads, tabs, numbers: Barlow Semi Condensed Bold.
 pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("display".into()))

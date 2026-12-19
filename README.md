@@ -132,8 +132,12 @@ The Proton launch options below are only for Linux.
 |:-:|:-:|---|
 | <kbd>L1</kbd> <kbd>R1</kbd> | <kbd>Q</kbd> <kbd>E</kbd> | switch tabs |
 | <kbd>A</kbd> | <kbd>Enter</kbd> | open, accept |
-| <kbd>X</kbd> (or <kbd>A</kbd> on My mods) | <kbd>Space</kbd> | switch a mod on or off |
+| <kbd>A</kbd> on My mods | <kbd>Space</kbd> | switch a mod on or off |
 | <kbd>Y</kbd> | <kbd>M</kbd> | move a mod |
+| <kbd>X</kbd> | <kbd>F</kbd> | show all, only on, only off |
+| <kbd>Start</kbd> on My mods | <kbd>S</kbd> | apply (shows what changes first) |
+| <kbd>LT</kbd> <kbd>RT</kbd> | <kbd>[</kbd> <kbd>]</kbd> | a page up or down |
+| <kbd>L3</kbd> | <kbd>G</kbd> | next background photograph |
 | <kbd>B</kbd> | <kbd>Esc</kbd> | back, quit |
 
 More in [docs/gui.md](docs/gui.md).

@@ -206,6 +206,7 @@ impl App {
             ctx,
             ws_override,
             scale,
+            bg: crate::theme::saved_background(),
             ..Default::default()
         };
         match app.ws_override.clone() {
@@ -575,6 +576,12 @@ impl eframe::App for App {
         self.analyze();
         let busy = self.busy.is_some();
         self.nav.begin(if busy { Vec::new() } else { actions });
+        if self.nav.take(Action::Background) {
+            self.bg = (self.bg + 1) % crate::theme::BACKGROUNDS.len();
+            crate::theme::save_background(self.bg);
+            let (name, credit, _) = crate::theme::BACKGROUNDS[self.bg];
+            self.info(format!("Background: {name} (photograph: {credit})"));
+        }
         self.backdrop.paint(&self.ctx, self.bg);
         let hints = self.hints();
         let bar = Frame::new().inner_margin(Margin {
