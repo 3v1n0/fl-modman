@@ -7,7 +7,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::settings::fl_docs;
+use crate::adapters::fs::canonical;
+use crate::settings::wine_docs;
 
 /// The Proton launch options FL27 needs (grilling Q18).
 pub const OVERRIDES: &str = "lsteamclient=d;steamclient64=n;steam_api64=n,b;winmm=n,b";
@@ -65,10 +66,7 @@ pub fn detect(home: &Path, exe: &str) -> Found {
             }
         }
     }
-    let mut libs: Vec<PathBuf> = libs
-        .iter()
-        .filter_map(|l| fs::canonicalize(l).ok())
-        .collect();
+    let mut libs: Vec<PathBuf> = libs.iter().filter_map(|l| canonical(l).ok()).collect();
     libs.sort();
     libs.dedup();
     let mut found = Found::default();
@@ -79,7 +77,7 @@ pub fn detect(home: &Path, exe: &str) -> Found {
             walk(Path::new(d), exe, 4, &mut found);
         }
         walk(&home.join("Desktop"), exe, 3, &mut found);
-        if fl_docs(home).is_some() {
+        if crate::settings::fl_docs(home).is_some() {
             found.prefixes.push(home.into());
         }
     }
@@ -114,7 +112,7 @@ fn walk(dir: &Path, exe: &str, depth: u32, found: &mut Found) {
     if game {
         found.games.push((dir.into(), None));
     }
-    if fl_docs(dir).is_some() {
+    if wine_docs(dir).is_some() {
         found.prefixes.push(dir.into());
     }
     if depth > 0 {

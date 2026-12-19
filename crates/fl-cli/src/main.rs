@@ -366,7 +366,7 @@ fn read(file: &Path) -> Result<Vec<u8>> {
 
 fn init(game_dir: &Path, prefix: Option<PathBuf>, dir: Option<PathBuf>) -> Result<()> {
     let game =
-        fs::canonicalize(game_dir).map_err(|e| input(format!("{}: {e}", game_dir.display())))?;
+        fl_core::canonical(game_dir).map_err(|e| input(format!("{}: {e}", game_dir.display())))?;
     let dir = dir.unwrap_or_else(|| game.parent().unwrap_or(&game).join("fl-modman"));
     let ws = Workspace::init(&dir, &game, prefix)?;
     let b = ws.base()?;

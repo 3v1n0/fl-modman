@@ -241,7 +241,7 @@ impl App {
 
     /// The workspace of a game: `-w` / `$FL_MODMAN`, else `<game>/../fl-modman` (as the CLI).
     pub fn ws_dir_for(&self, game: &Path) -> PathBuf {
-        let game = std::fs::canonicalize(game).unwrap_or(game.into());
+        let game = fl_core::canonical(game).unwrap_or(game.into());
         let next_to = game.parent().unwrap_or(&game).join("fl-modman");
         self.ws_override.clone().unwrap_or(next_to)
     }

@@ -77,6 +77,17 @@ pub fn remove_path(p: &Path) -> Result<()> {
     r.map_err(io(p))
 }
 
+/// `fs::canonicalize` without the `\\?\` prefix Windows adds to a drive path: a verbatim path
+/// takes no `/` separators, and every relative path here is joined with `/`.
+pub fn canonical(p: &Path) -> io::Result<PathBuf> {
+    let c = fs::canonicalize(p)?;
+    let s = c.to_string_lossy();
+    Ok(match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => c,
+    })
+}
+
 /// (device, inode) of `p`, from metadata read without following symlinks (`m`): two paths with
 /// the same id are hardlinks to one file.
 #[cfg(unix)]

@@ -13,13 +13,7 @@ use crate::error::{Result, input, io};
 /// `{prefix}/drive_c/users/*/Documents/SPGAME/Football Life`, or on Windows
 /// `{profile}/Documents/SPGAME/Football Life`, if one exists.
 pub fn fl_docs(prefix: &Path) -> Option<PathBuf> {
-    let users = fs::read_dir(prefix.join("drive_c/users"))
-        .into_iter()
-        .flatten();
-    let docs = users
-        .flatten()
-        .map(|u| u.path().join("Documents/SPGAME/Football Life"));
-    let found = docs.filter(|p| p.is_dir()).min();
+    let found = wine_docs(prefix);
     // On Windows the "prefix" is the user profile: Documents, or OneDrive's when it is redirected.
     #[cfg(windows)]
     let found = found.or_else(|| {
@@ -29,6 +23,17 @@ pub fn fl_docs(prefix: &Path) -> Option<PathBuf> {
             .find(|p| p.is_dir())
     });
     found
+}
+
+/// `{prefix}/drive_c/users/*/Documents/SPGAME/Football Life` only: a Wine prefix's docs.
+pub fn wine_docs(prefix: &Path) -> Option<PathBuf> {
+    let users = fs::read_dir(prefix.join("drive_c/users"))
+        .into_iter()
+        .flatten();
+    let docs = users
+        .flatten()
+        .map(|u| u.path().join("Documents/SPGAME/Football Life"));
+    docs.filter(|p| p.is_dir()).min()
 }
 
 /// Applies `key=value` pairs to `settings.dat` and [`graphics::FILE`] under `docs`, each key to

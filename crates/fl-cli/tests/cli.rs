@@ -170,6 +170,9 @@ fn init_import_apply_history_settings() {
     );
 
     let (ok, out) = fl(&root, &["doctor"]);
+    #[cfg(windows)]
+    assert!(ok && out.contains("no launch options"), "{out}");
+    #[cfg(not(windows))]
     assert!(ok && out.contains(r#"WINEDLLOVERRIDES="lsteamclient=d;steamclient64=n;steam_api64=n,b;winmm=n,b" %command%"#), "{out}");
     let (ok, out) = fl(&root, &["detect"]);
     assert!(ok && out.contains(&format!("game   {g}")), "{out}");

@@ -314,7 +314,9 @@ fn an_archive_with_a_symlink_is_refused_and_leaves_nothing() {
             .err()
             .expect("a symlink entry must be refused")
             .to_string();
-        assert!(err.contains(why), "{name}: {err}");
+        // On Windows the zip reader refuses both with its own "Invalid symlink target path".
+        let refused = err.contains(why) || (cfg!(windows) && err.contains("symlink"));
+        assert!(refused, "{name}: {err}");
         assert!(!ws.dir.join("staging/archive").exists(), "{name}");
         assert!(!ws.dir.join("mods").join(name).exists(), "{name}");
     }

@@ -19,7 +19,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::HOST;
-use crate::adapters::fs::{read_toml, remove_path, write_atomic, write_toml};
+use crate::adapters::fs::{canonical, read_toml, remove_path, write_atomic, write_toml};
 use crate::base::{Snapshot, TreeManifest};
 use crate::error::{Result, input, io};
 use crate::target::Target;
@@ -65,7 +65,7 @@ impl Workspace {
     /// Creates the workspace and takes the base snapshot of the game tree as it is (Q8).
     pub fn init(dir: &Path, game: &Path, prefix: Option<PathBuf>) -> Result<Self> {
         let t = Target::fl27();
-        let game = fs::canonicalize(game).map_err(io(game))?;
+        let game = canonical(game).map_err(io(game))?;
         if !game.join(&t.exe).is_file() || dir.join("state.toml").exists() {
             return Err(input(format!(
                 "no {} in the game dir, or the workspace exists",
@@ -75,7 +75,7 @@ impl Workspace {
         for d in ["mods", "originals", "history"] {
             fs::create_dir_all(dir.join(d)).map_err(io(dir))?;
         }
-        let dir = fs::canonicalize(dir).map_err(io(dir))?;
+        let dir = canonical(dir).map_err(io(dir))?;
         if dir.starts_with(&game) {
             return Err(input("the workspace must be outside the game tree"));
         }

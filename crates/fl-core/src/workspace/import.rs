@@ -89,12 +89,14 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target) -> Result<PathBuf> {
     Err(Error::AmbiguousRoot(found))
 }
 
+/// `dir` relative to `top`, with `/` between parts on every OS ("." for `top` itself).
 fn rel(top: &Path, dir: &Path) -> String {
-    let r = dir.strip_prefix(top).unwrap_or(dir).to_string_lossy();
-    if r.is_empty() {
+    let r = dir.strip_prefix(top).unwrap_or(dir).components();
+    let parts: Vec<_> = r.map(|c| c.as_os_str().to_string_lossy()).collect();
+    if parts.is_empty() {
         ".".into()
     } else {
-        r.into_owned()
+        parts.join("/")
     }
 }
 

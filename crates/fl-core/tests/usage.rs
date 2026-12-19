@@ -107,7 +107,17 @@ fn age(p: &Path) {
         }
     }
     if !m.file_type().is_symlink() {
-        fs::File::open(p).unwrap().set_modified(old).unwrap();
+        let mut o = fs::OpenOptions::new();
+        o.write(!m.is_dir());
+        // A folder opens only with FILE_FLAG_BACKUP_SEMANTICS; times need FILE_WRITE_ATTRIBUTES.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            o.access_mode(0x100).custom_flags(0x0200_0000);
+        }
+        #[cfg(not(windows))]
+        o.read(true);
+        o.open(p).unwrap().set_modified(old).unwrap();
     }
 }
 

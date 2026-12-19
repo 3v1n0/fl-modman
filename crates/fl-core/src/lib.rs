@@ -13,6 +13,7 @@ pub mod kinds;
 pub mod ports;
 pub mod workspace;
 
+pub use adapters::fs::canonical;
 pub use adapters::{HOST, detect};
 pub use codec::graphics;
 pub use domain::{base, build, hash, manifest, paths, plan, target};
