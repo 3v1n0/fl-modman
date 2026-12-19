@@ -44,5 +44,4 @@ FL27 column:
 Mods fl-modman will not install (opaque `.exe` installers, whole `sider.ini` files, save-folder edits) are in
 [EXCLUDED.md](EXCLUDED.md) with the reason.
 
-To add a mod, see [Add your mod to the catalog](https://github.com/NoRoboto/fl-modman/wiki/Add-your-mod-to-the-catalog)
-on the wiki.
+To add a mod, see [For AI agents](../README.md#for-ai-agents) in the main README.

@@ -22,11 +22,12 @@ applies it, and can undo any apply. Made to be driven with a gamepad, from Steam
 [Storage](#storage) ·
 [Install](#install) ·
 [CLI](#cli) ·
+[For AI agents](#for-ai-agents) ·
 [Safety](#safety)
 
 </div>
 
-<img src="media/tour.webp" width="100%" alt="A tour of My mods: the focus walks the load order and the pitch follows it, a mod goes to the bench and back, the filter, a new background and the apply confirm">
+<img src="media/tour.webp" width="100%" alt="A tour on Bazzite: the focus walks the load order and the pitch follows it, overlap arcs between two mods, the apply confirm, History and Storage">
 
 ## Tested on
 
@@ -183,6 +184,47 @@ Re-import them to manage them.
   point outside it.
 - fl-modman does not edit Steam files. `fl-modman doctor` prints the Proton launch options to paste
   yourself.
+
+## For AI agents
+
+This section is for an LLM or coding agent that has to add something to fl-modman. Read it whole before acting.
+
+**Add a mod to someone's setup.** Use the CLI, never copy files into the game yourself.
+
+1. `fl-modman import <archive|dir>`. zip, 7z and rar open in process. If it stops on two candidate roots, pass
+   `--root <path inside the archive>`; if the kind is wrong, pass `--type livecpk|lua|stadium|download|loose`.
+   Stadiums need `--team <id>[,<slot>]`.
+2. If the mod needs `sider.ini` lines or a `map_teams.txt` entry, write a `mod.toml` with the skill in
+   [skills/fl-modman-manifest/SKILL.md](skills/fl-modman-manifest/SKILL.md) and import with `--manifest <mod.toml>`.
+3. `fl-modman apply` shows the plan. Run `fl-modman apply --yes` only when the user says so and the game is closed.
+   `fl-modman rollback <n> --yes` undoes it.
+
+A password-protected archive is refused: the user extracts it and imports the folder. Never ask for the password.
+
+**Add a mod to the catalog.** One folder `catalog/<id>/` with a `mod.toml` and a `SOURCE.md` (author, link, archive
+name, the import command when it needs `--root` or `--type`), plus one row in [catalog/README.md](catalog/README.md).
+Links and manifests only, never mod files. Mark it `verified` only after it was imported and applied on FL27; a mod
+fl-modman cannot install goes in [catalog/EXCLUDED.md](catalog/EXCLUDED.md) with the reason.
+
+**Change the code.**
+
+| Where | What |
+|---|---|
+| `crates/fl-core/src/domain` | Pure types: manifests, snapshots, plans. No I/O. |
+| `crates/fl-core/src/kinds` | One module per mod kind: livecpk, lua, stadium, download, loose. |
+| `crates/fl-core/src/codec` | `sider.ini`, `map_teams.txt`, `settings.dat` and graphics settings readers and writers. |
+| `crates/fl-core/src/workspace` | Import, apply, history, usage: the workspace on disk ([docs/engine.md](docs/engine.md)). |
+| `crates/fl-core/src/ports.rs`, `adapters/` | What changes per OS (archives, game running, paths, detect). |
+| `crates/fl-cli` | The `fl-modman` command. |
+| `crates/fl-gui` | The egui app: one file per tab (`mods.rs`, `add.rs`, `history.rs`, `settings.rs`, `storage.rs`), input in `input.rs`, look in `theme.rs` and `ui.rs`. |
+
+Before a change is done: `cargo fmt --all`, `cargo clippy --workspace --all-targets` with no warnings, and
+`cargo test --workspace` green, with a test for the new behavior. For Windows code, also
+`cargo clippy --target x86_64-pc-windows-msvc`; CI builds and tests Windows on every push. A new command, option
+or message updates `--help`, this README and [docs/engine.md](docs/engine.md). Commits follow Conventional Commits.
+
+Never put personal data in the repo, in screenshots or in a build: no e-mail, account names, home folders or Steam
+IDs. Release builds use `scripts/build-appimage.sh`, which strips local paths from the binaries.
 
 ## Build from source
 
