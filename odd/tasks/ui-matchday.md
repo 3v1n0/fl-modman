@@ -36,11 +36,11 @@ Windows and publish. Branch `feat/ui-matchday` (from `feat/windows`). Delivery: 
 
 ## Tasks
 
-- T1 S1 S7 S8: tokens, fonts, backdrop, glass panels, score bug, dock and legend (route: inline)
-- T2 S2 S4 S10: My mods strips, filter, pitch and bench, substitution board (route: inline)
-- T3 S3: controls: Start apply, Right/Left, stick, X filter, LT/RT, Quit (route: inline)
-- T4 S5: animations (route: inline)
-- T5 S6: backgrounds, credits, setting, L3 (route: inline)
+- [x] T1 S1 S7 S8: tokens, fonts, backdrop, glass panels, score bug, dock and legend (route: inline, 845ae48)
+- [x] T2 S2 S4 S10: My mods strips, filter, pitch and bench, substitution board (route: inline, 845ae48)
+- [x] T3 S3: controls: Start apply, Right/Left, stick, X filter, LT/RT, Quit (route: inline, 845ae48)
+- [x] T4 S5: token slide and caption fade (route: inline, 845ae48); confirm settle and reduced motion pending
+- [x] T5 S6: backgrounds, credits, saved choice, L3 (route: inline, ce1a478); a Settings picker pending
 - T6 S9: Linux run here, Windows CI zip on the Ally, then ask to publish (route: inline)
 
 ## Log
@@ -54,3 +54,13 @@ Windows and publish. Branch `feat/ui-matchday` (from `feat/windows`). Delivery: 
   discard), the gamepad overlay combo (branch wip/gamepad-overlay).
 - L4 2026-12-19 owner: "y que el layout sea responsive el de la mitad si agregan muchos mods etc... no
   sé cómo asegurar eso si tienes más de 20 o 40" → S10, a pure fit function with tests at 15, 40, 80.
+- L5 2026-12-19 Linux run on this PC (KDE Wayland, fixture game + 5 real mods): strips, filter, pitch,
+  bench, substitution board and Apply (1) render; 25 GUI tests and the workspace suite pass.
+- L6 2026-12-19 owner: overlaps on the pitch ("cuál se solapa con cuál ... en el mapa central"), file counts
+  without more text, "N on the pitch / M in the game", base first and solid, bench names, palettes in
+  Settings, README screenshots and a video. Done: arcs with file counts, counts, base strips, bench rows,
+  five palettes (Game settings > Look), Windows fullscreen fix, media/*.webp + tour.webp from the Ally.
+- L7 Found on a real archive: eFutsal.rar (RAR5, large dictionary) does not open with Windows tar; 7-Zip
+  needed (README already says so).
+- Next: owner's go to publish v0.3.0 (merge feat/windows and feat/ui-matchday to main, version bump,
+  Windows zip + AppImage).
