@@ -582,7 +582,14 @@ fn board(
         p.galley(pos2(x, inner.top() + 32.0), g, Color32::WHITE);
     }
     // Pitch and bench
-    let bench_h = 72.0;
+    // The bench grows to a second row when the switched-off mods need it.
+    const BENCH_D: f32 = 26.0;
+    const BENCH_CELL: f32 = 76.0;
+    const BENCH_ROW: f32 = BENCH_D + 20.0;
+    let off_n = list.iter().filter(|m| disabled.contains(*m)).count();
+    let bench_per_row = (((inner.width() - 64.0) / (BENCH_CELL + 6.0)).floor() as usize).max(1);
+    let bench_rows = off_n.div_ceil(bench_per_row).clamp(1, 2);
+    let bench_h = 16.0 + bench_rows as f32 * BENCH_ROW;
     let pitch = Rect::from_min_max(
         pos2(inner.left(), inner.top() + cap_h + S1),
         pos2(inner.right(), inner.bottom() - bench_h - S1),
@@ -728,17 +735,13 @@ fn board(
     let off: Vec<usize> = (0..list.len())
         .filter(|i| disabled.contains(&list[*i]))
         .collect();
-    let d = f.d.min(28.0);
-    // Wide enough for a short name under each token.
-    let cell = 76.0;
-    let per_row = (((bench.width() - 64.0) / (cell + 6.0)).floor() as usize).max(1);
+    let (d, cell, per_row) = (BENCH_D, BENCH_CELL, bench_per_row);
     let shown = cap(&off, per_row * 2, list, focused);
-    let rows = shown.len().div_ceil(per_row).max(1) as f32;
     for (k, t) in shown.iter().enumerate() {
         let (row, col) = (k / per_row, k % per_row);
         let c = pos2(
             bench.left() + 56.0 + col as f32 * (cell + 6.0) + cell / 2.0,
-            bench.center().y - (rows - 1.0) * (d + 4.0) / 2.0 + row as f32 * (d + 8.0),
+            bench.top() + 8.0 + row as f32 * BENCH_ROW + d / 2.0,
         );
         if let Some(li) = token(
             ui,
