@@ -28,6 +28,7 @@ fn copy_dir(src: &Path, dst: &Path) {
 fn fl(home: &Path, args: &[&str]) -> (bool, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_fl-modman"))
         .env("HOME", home)
+        .env("USERPROFILE", home) // home_dir() on Windows
         .env_remove("FL_MODMAN")
         .args(args)
         .output()
