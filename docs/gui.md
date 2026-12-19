@@ -46,6 +46,7 @@ Handheld-first: a 7" 1080p screen at arm's length, dark theme. Screens use only 
 |---|---|
 | Spacing | `S1` 8, `S2` 16, `S3` 24, `S4` 32 |
 | Text | `TITLE` 26, `BODY` 20, `HINT` 16 |
+| Palettes | Matchday (default), Gold Cup, Derby, Pitch, Graphite: panels, plates, the chalkboard and the focus colour; picked in Game settings > Look with the background, kept in `$XDG_CONFIG_HOME/fl-modman/` (`%APPDATA%` on Windows) |
 | Colours | navy glass over a stadium photograph (`theme.rs`, credits in `assets/backgrounds/CREDITS.md`); white primary pill, lime focus, kind colours livecpk blue, lua green, stadium amber, download red, loose grey |
 | Type | Barlow (body), Barlow SemiBold (labels), Barlow Semi Condensed Bold (heads, tabs, numbers); bundled, OFL |
 | Radius | 10, pills on buttons and tabs |

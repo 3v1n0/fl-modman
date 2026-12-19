@@ -137,7 +137,7 @@ The Proton launch options below are only for Linux.
 | <kbd>X</kbd> | <kbd>F</kbd> | show all, only on, only off |
 | <kbd>Start</kbd> on My mods | <kbd>S</kbd> | apply (shows what changes first) |
 | <kbd>LT</kbd> <kbd>RT</kbd> | <kbd>[</kbd> <kbd>]</kbd> | a page up or down |
-| <kbd>L3</kbd> | <kbd>G</kbd> | next background photograph |
+| <kbd>L3</kbd> | <kbd>G</kbd> | next background photograph (palettes and backgrounds: Game settings > Look) |
 | <kbd>B</kbd> | <kbd>Esc</kbd> | back, quit |
 
 More in [docs/gui.md](docs/gui.md).

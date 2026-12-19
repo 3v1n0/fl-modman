@@ -19,7 +19,7 @@ use fl_core::workspace::{Status, Workspace};
 use crate::add::Stage;
 use crate::input::{Action, Input};
 use crate::nav::Nav;
-use crate::ui::{self, A, B, Hint, S1, S2, S3, S4, SURFACE, WARNING, Y};
+use crate::ui::{self, A, B, Hint, S1, S2, S3, S4, WARNING, Y};
 use crate::widgets::NumPicker;
 use crate::{add, history, mods, pick, settings, storage};
 
@@ -195,6 +195,8 @@ pub struct App {
     backdrop: crate::theme::Backdrop,
     /// The background photograph (index into [`crate::theme::BACKGROUNDS`]).
     pub bg: usize,
+    /// The colour palette (index into [`crate::ui::PALETTES`]).
+    pub palette: usize,
     /// The last complete generation and the mods it applied, for the score bug and the
     /// substitution board.
     pub applied: Option<(u32, Vec<String>)>,
@@ -207,12 +209,14 @@ impl App {
             ws_override,
             scale,
             bg: crate::theme::saved_background(),
+            palette: crate::theme::saved_palette(),
             ..Default::default()
         };
         match app.ws_override.clone() {
             Some(d) if d.join("state.toml").is_file() => app.open(d),
             _ => pick::detect(&mut app),
         }
+        crate::ui::set_palette(app.palette);
         app
     }
 
@@ -383,7 +387,10 @@ impl App {
             if self.nav.take(Action::NextTab) {
                 to = Some(TABS[(i + 1) % TABS.len()].0);
             }
-            let frame = Frame::new().fill(SURFACE).corner_radius(20).inner_margin(4);
+            let frame = Frame::new()
+                .fill(crate::ui::surface())
+                .corner_radius(20)
+                .inner_margin(4);
             frame.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let h = 32.0;
@@ -445,7 +452,9 @@ impl App {
             true => ("⚠", WARNING),
             false => ("ℹ", ui.visuals().text_color()),
         };
-        let frame = Frame::new().fill(SURFACE).corner_radius(ui::RADIUS);
+        let frame = Frame::new()
+            .fill(crate::ui::surface())
+            .corner_radius(ui::RADIUS);
         frame.inner_margin(S2).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.set_min_width(ui.available_width());

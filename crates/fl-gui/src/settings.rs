@@ -226,7 +226,27 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let s = &mut app.settings;
     // Sized for a two-digit count, so the column keeps its width while the count changes.
     let split = ui::Split::new(ui, &["Revert", "Save (00 change(s))"]);
+    let (bg, palette) = (&mut app.bg, &mut app.palette);
     split.body(ui, |ui| {
+        // fl-modman's own look: applied at once, kept for the next start.
+        ui::card(ui, "Look", |ui| {
+            let (n, name) = (ui::PALETTES.len(), ui::PALETTES[*palette].name);
+            let step = ui::stepper(ui, &mut app.nav, "Palette", name, false);
+            if step != 0 {
+                *palette = (*palette as i32 + i32::from(step)).rem_euclid(n as i32) as usize;
+                ui::set_palette(*palette);
+                crate::theme::save_palette(*palette);
+            }
+            let (n, name) = (
+                crate::theme::BACKGROUNDS.len(),
+                crate::theme::BACKGROUNDS[*bg].0,
+            );
+            let step = ui::stepper(ui, &mut app.nav, "Background", name, false);
+            if step != 0 {
+                *bg = (*bg as i32 + i32::from(step)).rem_euclid(n as i32) as usize;
+                crate::theme::save_background(*bg);
+            }
+        });
         if s.rows.is_empty() {
             ui.weak("No settings.dat: the workspace has no Wine prefix, or the game never ran.");
         }

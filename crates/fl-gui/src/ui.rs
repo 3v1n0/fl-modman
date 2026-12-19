@@ -21,11 +21,6 @@ pub const HINT: f32 = 16.0;
 
 // Matchday palette (design/mocks/c4-combo, OKLCH converted to sRGB).
 pub const BACKGROUND: Color32 = Color32::from_rgb(4, 13, 28);
-/// Navy glass over the photograph: panels, cards, the dock.
-pub const SURFACE: Color32 = Color32::from_rgba_unmultiplied_const(11, 26, 49, 209);
-pub const PANEL_HI: Color32 = Color32::from_rgba_unmultiplied_const(19, 43, 77, 230);
-/// The darker plate of strips and the score bug.
-pub const PLATE: Color32 = Color32::from_rgba_unmultiplied_const(3, 9, 21, 230);
 /// The primary fill (white pill) and the text on it.
 pub const ACCENT: Color32 = Color32::from_rgb(240, 246, 252);
 pub const ACCENT_INK: Color32 = Color32::from_rgb(7, 44, 115);
@@ -34,11 +29,95 @@ pub const MUTED: Color32 = Color32::from_rgb(149, 167, 186);
 /// Body text (near white).
 pub const TEXT: Color32 = Color32::from_rgb(240, 246, 252);
 pub const TEXT2: Color32 = Color32::from_rgb(197, 211, 225);
-/// The focus ring and pending changes (lime).
-pub const FOCUS_COLOR: Color32 = Color32::from_rgb(179, 238, 85);
 pub const ON: Color32 = Color32::from_rgb(75, 201, 87);
 pub const OFF: Color32 = Color32::from_rgb(255, 100, 95);
-pub const SLATE: Color32 = Color32::from_rgba_unmultiplied_const(15, 45, 31, 235);
+/// A look: the glass of panels, the plates, the chalkboard and the focus colour. The backdrop
+/// photograph and the kind colours stay the same in every palette.
+pub struct Palette {
+    pub name: &'static str,
+    pub surface: Color32,
+    pub panel_hi: Color32,
+    pub plate: Color32,
+    pub slate: Color32,
+    pub focus: Color32,
+}
+
+const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied_const(r, g, b, a)
+}
+
+pub const PALETTES: [Palette; 5] = [
+    Palette {
+        name: "Matchday",
+        surface: rgba(11, 26, 49, 209),
+        panel_hi: rgba(19, 43, 77, 230),
+        plate: rgba(3, 9, 21, 230),
+        slate: rgba(15, 45, 31, 235),
+        focus: Color32::from_rgb(179, 238, 85),
+    },
+    Palette {
+        name: "Gold Cup",
+        surface: rgba(16, 22, 40, 214),
+        panel_hi: rgba(36, 40, 62, 232),
+        plate: rgba(8, 10, 20, 232),
+        slate: rgba(24, 30, 52, 235),
+        focus: Color32::from_rgb(243, 197, 48),
+    },
+    Palette {
+        name: "Derby",
+        surface: rgba(48, 12, 22, 212),
+        panel_hi: rgba(78, 22, 36, 232),
+        plate: rgba(20, 5, 10, 232),
+        slate: rgba(36, 10, 18, 236),
+        focus: Color32::from_rgb(110, 214, 236),
+    },
+    Palette {
+        name: "Pitch",
+        surface: rgba(8, 38, 24, 212),
+        panel_hi: rgba(16, 60, 38, 232),
+        plate: rgba(3, 16, 9, 232),
+        slate: rgba(10, 52, 30, 236),
+        focus: Color32::from_rgb(250, 250, 245),
+    },
+    Palette {
+        name: "Graphite",
+        surface: rgba(26, 28, 33, 216),
+        panel_hi: rgba(44, 47, 54, 232),
+        plate: rgba(12, 13, 16, 232),
+        slate: rgba(30, 33, 38, 236),
+        focus: Color32::from_rgb(255, 146, 72),
+    },
+];
+
+static PALETTE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn set_palette(i: usize) {
+    PALETTE.store(i % PALETTES.len(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn palette() -> &'static Palette {
+    &PALETTES[PALETTE.load(std::sync::atomic::Ordering::Relaxed) % PALETTES.len()]
+}
+
+/// Glass over the photograph: panels, cards, the dock.
+pub fn surface() -> Color32 {
+    palette().surface
+}
+pub fn panel_hi() -> Color32 {
+    palette().panel_hi
+}
+/// The darker plate of strips and the score bug.
+pub fn plate() -> Color32 {
+    palette().plate
+}
+pub fn slate() -> Color32 {
+    palette().slate
+}
+/// The focus ring and pending changes.
+pub fn focus_color() -> Color32 {
+    palette().focus
+}
+
 pub const CHALK: Color32 = Color32::from_rgba_unmultiplied_const(234, 241, 228, 51);
 pub const SCRIM: Color32 = Color32::from_rgba_unmultiplied_const(1, 6, 17, 158);
 pub const SCRIM2: Color32 = Color32::from_rgba_unmultiplied_const(0, 3, 12, 235);
@@ -85,8 +164,8 @@ pub fn install(ctx: &Context) {
         (
             w.noninteractive.fg_stroke.color,
             w.noninteractive.bg_stroke.color,
-        ) = (TEXT, SURFACE);
-        (w.inactive.bg_fill, w.inactive.weak_bg_fill) = (SURFACE, SURFACE);
+        ) = (TEXT, surface());
+        (w.inactive.bg_fill, w.inactive.weak_bg_fill) = (surface(), surface());
         (w.inactive.fg_stroke.color, w.inactive.corner_radius) = (TEXT, RADIUS.into());
         (w.hovered, w.active) = (w.inactive, w.inactive);
         s.visuals = v;
@@ -121,7 +200,7 @@ pub fn body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// A titled box grouping options.
 pub fn card<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let frame = Frame::new().fill(SURFACE).corner_radius(RADIUS);
+    let frame = Frame::new().fill(surface()).corner_radius(RADIUS);
     let inner = frame.inner_margin(S2).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         if !title.is_empty() {
@@ -158,7 +237,8 @@ impl Row<'_> {
 
     /// Draws the row; the response covers all of it and senses clicks.
     pub fn show(self, ui: &mut Ui, lead: impl FnOnce(&mut Ui)) -> Response {
-        let fill = [Color32::TRANSPARENT, FOCUS_COLOR.gamma_multiply(0.25)][usize::from(self.hot)];
+        let fill =
+            [Color32::TRANSPARENT, focus_color().gamma_multiply(0.25)][usize::from(self.hot)];
         let color = [TEXT, MUTED][usize::from(self.muted)];
         let frame = Frame::new().fill(fill).corner_radius(RADIUS);
         let frame = frame.inner_margin(Margin::symmetric(S2 as i8, S1 as i8));
@@ -269,7 +349,7 @@ fn button(
     size: eframe::egui::Vec2,
     primary: bool,
 ) -> bool {
-    let (fill, color) = [(SURFACE, TEXT), (ACCENT, ACCENT_INK)][usize::from(primary)];
+    let (fill, color) = [(surface(), TEXT), (ACCENT, ACCENT_INK)][usize::from(primary)];
     let text = RichText::new(label)
         .font(crate::theme::display(BODY))
         .color(color);
@@ -312,3 +392,21 @@ pub fn badge(ui: &mut Ui, text: &str) {
 
 /// One control in the hint bar: the button and what it does here.
 pub type Hint = (&'static str, &'static str);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palettes_have_unique_names_and_switch_the_colours() {
+        let mut names: Vec<_> = PALETTES.iter().map(|p| p.name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), PALETTES.len());
+        set_palette(2);
+        assert_eq!(palette().name, PALETTES[2].name);
+        assert_eq!(focus_color(), PALETTES[2].focus);
+        set_palette(PALETTES.len());
+        assert_eq!(palette().name, PALETTES[0].name, "the index wraps");
+    }
+}

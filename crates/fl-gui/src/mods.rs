@@ -419,7 +419,7 @@ fn list_header(ui: &mut Ui, f: Filter, total: usize, on: usize) -> Option<Filter
                 let text = RichText::new(format!("{label} {count}")).font(theme::display(15.0));
                 let text = text.color(if current { ACCENT_INK } else { ui::TEXT2 });
                 let b = Button::new(text)
-                    .fill(if current { ui::ACCENT } else { ui::PLATE })
+                    .fill(if current { ui::ACCENT } else { ui::plate() })
                     .corner_radius(12);
                 if ui.add(b.stroke(Stroke::NONE)).clicked() {
                     picked = Some(which);
@@ -434,7 +434,7 @@ fn list_header(ui: &mut Ui, f: Filter, total: usize, on: usize) -> Option<Filter
 /// The base header strip: a block with the count, "Already in the game", open or closed.
 fn base_strip(ui: &Ui, r: Rect, n: usize, open: bool) {
     let p = ui.painter();
-    theme::plate(p, r, ui::PANEL_HI, CUT, false);
+    theme::plate(p, r, ui::panel_hi(), CUT, false);
     let block = Rect::from_min_size(r.min, vec2(40.0, r.height()));
     p.rect_filled(block, 0.0, ui::TEXT2);
     let (text, count) = base_header(n, open);
@@ -453,7 +453,7 @@ fn base_strip(ui: &Ui, r: Rect, n: usize, open: bool) {
 fn base_item(ui: &Ui, r: Rect, name: &str, kind: &str) {
     let p = ui.painter();
     let r = r.with_min_x(r.left() + S2);
-    theme::plate(p, r, ui::PLATE, CUT, false);
+    theme::plate(p, r, ui::plate(), CUT, false);
     p.rect_filled(
         Rect::from_min_size(r.min, vec2(5.0, r.height())),
         0.0,
@@ -479,7 +479,7 @@ fn base_item(ui: &Ui, r: Rect, name: &str, kind: &str) {
 #[allow(clippy::too_many_arguments)]
 fn strip(ui: &Ui, r: Rect, pos: usize, id: &str, kind: &str, on: bool, pending: bool, hot: bool) {
     let p = ui.painter();
-    let fill = if hot { ui::FOCUS_COLOR } else { ui::PLATE };
+    let fill = if hot { ui::focus_color() } else { ui::plate() };
     theme::plate(p, r, fill, CUT, false);
     let block = Rect::from_min_size(r.min, vec2(40.0, r.height()));
     p.rect_filled(
@@ -488,7 +488,7 @@ fn strip(ui: &Ui, r: Rect, pos: usize, id: &str, kind: &str, on: bool, pending: 
         if on {
             ui::kind_color(kind)
         } else {
-            ui::PANEL_HI
+            ui::panel_hi()
         },
     );
     let num_color = if on { ACCENT_INK } else { ui::TEXT2 };
@@ -508,7 +508,7 @@ fn strip(ui: &Ui, r: Rect, pos: usize, id: &str, kind: &str, on: bool, pending: 
         let y = r.bottom() - 1.5;
         p.line_segment(
             [pos2(r.left(), y), pos2(r.right() - CUT, y)],
-            Stroke::new(3.0, ui::FOCUS_COLOR),
+            Stroke::new(3.0, ui::focus_color()),
         );
     }
 }
@@ -526,7 +526,7 @@ fn board(
 ) -> Option<usize> {
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
-    p.rect_filled(r, ui::RADIUS, ui::SLATE);
+    p.rect_filled(r, ui::RADIUS, ui::slate());
     let inner = r.shrink(S2);
     // Caption, fading in when the focused mod changes
     let now = std::time::Instant::now();
@@ -725,7 +725,7 @@ fn board(
         }
     }
     let bench = Rect::from_min_max(pos2(inner.left(), inner.bottom() - bench_h), inner.max);
-    p.rect_filled(bench, 6.0, ui::PLATE);
+    p.rect_filled(bench, 6.0, ui::plate());
     let label = p.layout_no_wrap("Bench".into(), theme::display(13.0), MUTED);
     p.galley(
         pos2(bench.left() + S1, bench.center().y - label.size().y / 2.0),
@@ -753,7 +753,7 @@ fn board(
             changes,
             focused,
             false,
-            ui::PANEL_HI,
+            ui::panel_hi(),
             cell,
         ) {
             clicked = Some(li);
@@ -801,7 +801,7 @@ fn token(
     if li > list.len() {
         // "+N"
         let more = usize::MAX - li;
-        p.circle_filled(target, d / 2.0, ui::PANEL_HI);
+        p.circle_filled(target, d / 2.0, ui::panel_hi());
         let g = p.layout_no_wrap(
             format!("+{more}"),
             theme::display((d * 0.42).max(11.0)),
@@ -814,13 +814,13 @@ fn token(
     let x = ctx.animate_value_with_time(ui.make_persistent_id(("tok-x", id)), target.x, 0.22);
     let y = ctx.animate_value_with_time(ui.make_persistent_id(("tok-y", id)), target.y, 0.22);
     let c = pos2(x, y);
-    let fill = if on_pitch { fill } else { ui::PANEL_HI };
+    let fill = if on_pitch { fill } else { ui::panel_hi() };
     p.circle_filled(c, d / 2.0, fill);
     let ring = match () {
-        _ if Some(id.as_str()) == focused => Some(ui::FOCUS_COLOR),
+        _ if Some(id.as_str()) == focused => Some(ui::focus_color()),
         _ if changes.on.contains(id) => Some(ui::ON),
         _ if changes.off.contains(id) => Some(ui::OFF),
-        _ if changes.moved.contains(id) => Some(ui::FOCUS_COLOR),
+        _ if changes.moved.contains(id) => Some(ui::focus_color()),
         _ => None,
     };
     if let Some(color) = ring {
@@ -886,14 +886,14 @@ fn subs(ui: &mut Ui, c: &formation::Changes, list: &[String]) {
     for (label, color, ids) in [
         ("Off", ui::OFF, &c.off),
         ("On", ui::ON, &c.on),
-        ("Moved", ui::FOCUS_COLOR, &c.moved),
+        ("Moved", ui::focus_color(), &c.moved),
     ] {
         if ids.is_empty() {
             continue;
         }
         any = true;
         Frame::new()
-            .fill(ui::PLATE)
+            .fill(ui::plate())
             .inner_margin(Margin::symmetric(S2 as i8, S1 as i8))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());

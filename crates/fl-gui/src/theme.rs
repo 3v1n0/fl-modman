@@ -8,7 +8,7 @@ use eframe::egui::{
     Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
 
-use crate::ui::{ACCENT_INK, MUTED, OFF, ON, PANEL_HI, PLATE, SCRIM, SCRIM2, TEXT};
+use crate::ui::{ACCENT_INK, MUTED, OFF, ON, SCRIM, SCRIM2, TEXT};
 
 /// The bundled backgrounds: name, credit (author, licence) and the JPEG. Credits and sources
 /// are in `assets/backgrounds/CREDITS.md`.
@@ -38,11 +38,15 @@ pub const BACKGROUNDS: [(&str, &str, &[u8]); 4] = [
 /// Where the GUI keeps its own choices: `$XDG_CONFIG_HOME` or `~/.config` on Linux,
 /// `%APPDATA%` on Windows, under `fl-modman/background`.
 fn choice_file() -> Option<std::path::PathBuf> {
+    choice("background")
+}
+
+fn choice(name: &str) -> Option<std::path::PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .or_else(|| std::env::var_os("APPDATA"))
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::home_dir().map(|h| h.join(".config")))?;
-    Some(base.join("fl-modman").join("background"))
+    Some(base.join("fl-modman").join(name))
 }
 
 /// The background picked last time (by name, so a reordered list keeps it), else the first.
@@ -61,6 +65,25 @@ pub fn save_background(i: usize) {
     if let Some(f) = choice_file() {
         let _ = f.parent().map(std::fs::create_dir_all);
         let _ = std::fs::write(f, BACKGROUNDS[i % BACKGROUNDS.len()].0);
+    }
+}
+
+/// The palette picked last time (by name), else the first.
+pub fn saved_palette() -> usize {
+    let name = choice("palette")
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default();
+    crate::ui::PALETTES
+        .iter()
+        .position(|p| p.name == name.trim())
+        .unwrap_or(0)
+}
+
+/// Keeps palette `i` for the next start.
+pub fn save_palette(i: usize) {
+    if let Some(f) = choice("palette") {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, crate::ui::PALETTES[i % crate::ui::PALETTES.len()].name);
     }
 }
 
@@ -225,9 +248,13 @@ pub fn bug(ui: &mut Ui, on: usize, off: usize, generation: Option<u32>) {
         (off.to_string(), OFF, display(20.0)),
         ("off".into(), MUTED, display(15.0)),
     ];
-    segment(&score, PLATE, true);
+    segment(&score, crate::ui::plate(), true);
     let generation = generation.map_or("No apply yet".into(), |g| format!("Gen {g}"));
-    segment(&[(generation, TEXT, display(20.0))], PANEL_HI, true);
+    segment(
+        &[(generation, TEXT, display(20.0))],
+        crate::ui::panel_hi(),
+        true,
+    );
     ui.allocate_rect(
         Rect::from_min_max(at, pos2(x, at.y + H)),
         eframe::egui::Sense::hover(),
