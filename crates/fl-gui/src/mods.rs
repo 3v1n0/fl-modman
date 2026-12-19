@@ -263,15 +263,17 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         if show_base {
             let (r, resp) =
                 ui.allocate_exact_size(vec2(ui.available_width() - S1, ROW), Sense::click());
-            base_strip(ui, r, installed.len(), app.mods.base_open);
-            if app.nav.item(ui, &resp) {
+            let focused = app.nav.focus == app.nav.next_index();
+            base_strip(ui, r, installed.len(), app.mods.base_open, focused);
+            if app.nav.item_quiet(ui, &resp).0 {
                 app.mods.base_open ^= true;
             }
             for (name, kind) in installed.iter().filter(|_| app.mods.base_open) {
                 let (r, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width() - S1, ROW), Sense::click());
-                base_item(ui, r, name, kind);
-                app.nav.item(ui, &resp);
+                let focused = app.nav.focus == app.nav.next_index();
+                base_item(ui, r, name, kind, focused);
+                app.nav.item_quiet(ui, &resp);
             }
             ui.add_space(S1);
         }
@@ -285,12 +287,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 vec2(ui.available_width() - S1, ROW),
                 Sense::click_and_drag(),
             );
-            strip(ui, r, li + 1, id, &kind(app, id), on, pending, hot);
+            let focused = app.nav.focus == app.nav.next_index();
+            strip(ui, r, li + 1, id, &kind(app, id), on, pending, hot, focused);
             resp.dnd_set_drag_payload(li);
             if let Some(src) = resp.dnd_release_payload::<usize>() {
                 drop_on = Some((*src, li));
             }
-            if app.nav.item(ui, &resp) || app.nav.on_focused(Action::Toggle) {
+            if app.nav.item_quiet(ui, &resp).0 || app.nav.on_focused(Action::Toggle) {
                 toggle = Some(li);
             }
             if app.nav.on_focused(Action::Move) {
@@ -432,28 +435,36 @@ fn list_header(ui: &mut Ui, f: Filter, total: usize, on: usize) -> Option<Filter
 }
 
 /// The base header strip: a block with the count, "Already in the game", open or closed.
-fn base_strip(ui: &Ui, r: Rect, n: usize, open: bool) {
+fn base_strip(ui: &Ui, r: Rect, n: usize, open: bool, focused: bool) {
     let p = ui.painter();
-    theme::plate(p, r, ui::panel_hi(), CUT, false);
+    let fill = if focused { ui::ACCENT } else { ui::panel_hi() };
+    theme::plate(p, r, fill, CUT, false);
     let block = Rect::from_min_size(r.min, vec2(40.0, r.height()));
     p.rect_filled(block, 0.0, ui::TEXT2);
     let (text, count) = base_header(n, open);
     let g = p.layout_no_wrap(count, theme::display(18.0), ACCENT_INK);
     p.galley(block.center() - g.size() / 2.0, g, ACCENT_INK);
-    let g = p.layout_no_wrap(text, theme::display(18.0), ui::TEXT);
+    let color = if focused { ACCENT_INK } else { ui::TEXT };
+    let g = p.layout_no_wrap(text, theme::display(18.0), color);
     p.galley(
         pos2(block.right() + S2, r.center().y - g.size().y / 2.0),
         g,
-        ui::TEXT,
+        color,
     );
 }
 
 /// A base item: the kind's colour as a thin edge, the name in full colour, "in game" on the
 /// right. Not switchable: fl-modman did not install it.
-fn base_item(ui: &Ui, r: Rect, name: &str, kind: &str) {
+fn base_item(ui: &Ui, r: Rect, name: &str, kind: &str, focused: bool) {
     let p = ui.painter();
     let r = r.with_min_x(r.left() + S2);
-    theme::plate(p, r, ui::plate(), CUT, false);
+    theme::plate(
+        p,
+        r,
+        if focused { ui::ACCENT } else { ui::plate() },
+        CUT,
+        false,
+    );
     p.rect_filled(
         Rect::from_min_size(r.min, vec2(5.0, r.height())),
         0.0,
@@ -462,7 +473,8 @@ fn base_item(ui: &Ui, r: Rect, name: &str, kind: &str) {
     let tag = p.layout_no_wrap(format!("{kind}, in game"), theme::semi(13.0), MUTED);
     let tag_x = r.right() - CUT - S1 - tag.size().x;
     p.galley(pos2(tag_x, r.center().y - tag.size().y / 2.0), tag, MUTED);
-    let g = p.layout_no_wrap(name.to_owned(), theme::display(17.0), ui::TEXT2);
+    let name_color = if focused { ACCENT_INK } else { ui::TEXT2 };
+    let g = p.layout_no_wrap(name.to_owned(), theme::display(17.0), name_color);
     let clip = Rect::from_min_max(
         pos2(r.left() + 5.0 + S2, r.top()),
         pos2(tag_x - S1, r.bottom()),
@@ -477,9 +489,23 @@ fn base_item(ui: &Ui, r: Rect, name: &str, kind: &str) {
 /// One strip: the position block in the kind colour (grey when off), the name, a lime underline
 /// while the mod has an unapplied change, the focus-lime fill while it is being moved.
 #[allow(clippy::too_many_arguments)]
-fn strip(ui: &Ui, r: Rect, pos: usize, id: &str, kind: &str, on: bool, pending: bool, hot: bool) {
+fn strip(
+    ui: &Ui,
+    r: Rect,
+    pos: usize,
+    id: &str,
+    kind: &str,
+    on: bool,
+    pending: bool,
+    hot: bool,
+    focused: bool,
+) {
     let p = ui.painter();
-    let fill = if hot { ui::focus_color() } else { ui::plate() };
+    let fill = match () {
+        _ if hot => ui::focus_color(),
+        _ if focused => ui::ACCENT,
+        _ => ui::plate(),
+    };
     theme::plate(p, r, fill, CUT, false);
     let block = Rect::from_min_size(r.min, vec2(40.0, r.height()));
     p.rect_filled(
@@ -495,7 +521,7 @@ fn strip(ui: &Ui, r: Rect, pos: usize, id: &str, kind: &str, on: bool, pending: 
     let g = p.layout_no_wrap(pos.to_string(), theme::display(18.0), num_color);
     p.galley(block.center() - g.size() / 2.0, g, num_color);
     let color = match () {
-        _ if hot => ACCENT_INK,
+        _ if hot || focused => ACCENT_INK,
         _ if on => ui::TEXT,
         _ => ui::TEXT2,
     };

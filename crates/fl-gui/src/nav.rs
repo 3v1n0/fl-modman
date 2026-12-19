@@ -105,6 +105,17 @@ impl Nav {
         activated
     }
 
+    /// Registers a widget that draws its own focused look (the My mods strips): scrolls to it
+    /// when focused, paints no outline. Returns (activated, focused).
+    pub fn item_quiet(&mut self, ui: &Ui, r: &Response) -> (bool, bool) {
+        let activated = self.register(r.clicked());
+        if self.last_focused && self.scroll {
+            r.scroll_to_me(None);
+        }
+        let _ = ui;
+        (activated, self.last_focused)
+    }
+
     /// Moves the focus with the directions nobody took; Left/Right step like Up/Down, except
     /// that with an action column Right (list) and Left (column) jump between the two, as
     /// Column does both ways.
