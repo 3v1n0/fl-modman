@@ -15,6 +15,9 @@ version="$(cargo pkgid -p fl-gui | sed 's/.*[#@]//')"
 appdir="$root/target/appimage/AppDir"
 out="$root/dist/fl-modman-$version-x86_64.AppImage"
 
+# Keep the builder's home and checkout path out of the binaries (panic messages embed source paths).
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$PWD=/fl-modman --remap-path-prefix=$HOME=/home"
 cargo build --release --locked -p fl-gui -p fl-cli
 
 rm -rf "$appdir"
