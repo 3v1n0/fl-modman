@@ -113,7 +113,8 @@ Where the space goes:
 On the first run it looks for FL27 installs, lets you pick one and takes a snapshot of the game as
 it is. That snapshot is your base.
 
-rar archives need `7z`, `7zz`, `unrar` or `bsdtar` on the system; zip and 7z work out of the box.
+zip, 7z and rar work out of the box (rar through the bundled [rars](https://crates.io/crates/rars)).
+An archive with a password is not opened: extract it with 7-Zip or WinRAR and add the folder.
 
 ### Windows
 
@@ -126,8 +127,7 @@ rar archives need `7z`, `7zz`, `unrar` or `bsdtar` on the system; zip and 7z wor
 
 Detection looks in `~\Games`, `C:\Games`, `D:\Games`, the Desktop and the Steam libraries; you can
 also browse to the game folder yourself. Game settings are read from
-`Documents\SPGAME\Football Life`. rar archives need [7-Zip](https://www.7-zip.org/) installed (the
-default `C:\Program Files\7-Zip` is found without PATH changes); Windows' own `tar` is tried last.
+`Documents\SPGAME\Football Life`. Nothing else to install: rar opens without 7-Zip.
 The Proton launch options below are only for Linux.
 
 | Gamepad | Keyboard | |

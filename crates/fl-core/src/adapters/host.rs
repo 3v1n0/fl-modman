@@ -63,11 +63,30 @@ fn command(program: &str) -> Command {
     c
 }
 
-/// zip and 7z in process; anything else (rar) with the first of `7z`, `7zz`, `unrar`, `bsdtar`
+pub(crate) enum RarOutcome {
+    Done,
+    /// The archive is encrypted: no tool will open it without the password.
+    Password,
+    Failed(String),
+}
+
+/// RAR (1.5 to 7) in process with `rars`: no 7-Zip or unrar needed. Members stay inside `to`;
+/// links are only kept when their target is inside it, and the post-extract check refuses any.
+pub(crate) fn unpack_rar(src: &Path, to: &Path) -> RarOutcome {
+    let opts = rars::ExtractDirOptions::default();
+    match rars::ArchiveReader::read_path(src).and_then(|a| a.extract_to_dir(to, &opts)) {
+        Ok(_) => RarOutcome::Done,
+        Err(e) if e.kind() == rars::ErrorKind::PasswordRequired => RarOutcome::Password,
+        Err(e) => RarOutcome::Failed(e.to_string()),
+    }
+}
+
+/// zip, 7z and rar in process; a rar `rars` cannot read, and anything else, with the first of `7z`, `7zz`, `unrar`, `bsdtar`
 /// (on Windows also 7-Zip's default install path and the system `tar`, which is bsdtar) that
 /// succeeds. 7-Zip skips symlink entries (`-snl-`).
 fn unpack(src: &Path, to: &Path) -> Result<()> {
     let fail = |e: String| input(format!("{}: {e}", src.display()));
+    let mut errors = Vec::new();
     match ext(&src.to_string_lossy()).as_str() {
         "zip" => {
             let file = fs::File::open(src).map_err(io(src))?;
@@ -77,28 +96,40 @@ fn unpack(src: &Path, to: &Path) -> Result<()> {
         "7z" => {
             return sevenz_rust2::decompress_file(src, to).map_err(|e| fail(e.to_string()));
         }
+        "rar" => match unpack_rar(src, to) {
+            RarOutcome::Done => return Ok(()),
+            RarOutcome::Password => {
+                return Err(fail(
+                    "the archive has a password: extract it with 7-Zip or WinRAR, then add the \
+                     folder"
+                        .into(),
+                ));
+            }
+            // A RAR rars cannot read yet: the system's tools below get a try.
+            RarOutcome::Failed(e) => errors.push(format!("rars: {e}")),
+        },
         _ => {}
     }
     let tools: &[&[&str]] = &[
-        &["7z", "x", "-y", "-snl-", "-o@D", "--", "@S"],
-        &["7zz", "x", "-y", "-snl-", "-o@D", "--", "@S"],
+        &["7z", "x", "-y", "-snl-", "-p-", "-o@D", "--", "@S"],
+        &["7zz", "x", "-y", "-snl-", "-p-", "-o@D", "--", "@S"],
         #[cfg(windows)]
         &[
             r"C:\Program Files\7-Zip\7z.exe",
             "x",
             "-y",
             "-snl-",
+            "-p-",
             "-o@D",
             "--",
             "@S",
         ],
-        &["unrar", "x", "-y", "-o+", "--", "@S", "@D/"],
+        &["unrar", "x", "-y", "-o+", "-p-", "--", "@S", "@D/"],
         &["bsdtar", "-xf", "@S", "-C", "@D"],
         #[cfg(windows)]
         &["tar", "-xf", "@S", "-C", "@D"],
     ];
     let (s, d) = (src.to_string_lossy(), to.to_string_lossy());
-    let mut errors = Vec::new();
     for tool in tools {
         let _ = fs::remove_dir_all(to);
         fs::create_dir_all(to).map_err(io(to))?;
@@ -118,7 +149,12 @@ fn unpack(src: &Path, to: &Path) -> Result<()> {
             }
             out + rest
         });
-        match command(tool[0]).args(args).output() {
+        // No tool may sit waiting for a password on a stdin nobody types into.
+        let run = command(tool[0])
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output();
+        match run {
             Ok(o) if o.status.success() => return Ok(()),
             Ok(o) => errors.push(format!(
                 "{}: {}",
@@ -156,6 +192,53 @@ fn check_extracted(root: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod rar_tests {
+    use super::*;
+
+    fn rar(path: &Path, password: Option<&str>) {
+        let mut b = rars::Builder::new(rars::ArchiveVersion::Rar50)
+            .password(password.map(|p| p.as_bytes().to_vec()));
+        b.add_bytes(b"Mod/common/c.dds".to_vec(), b"c".to_vec(), None, None)
+            .unwrap();
+        b.write_to_path(path, None).unwrap();
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("fl-rar-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn rar_unpacks_without_system_tools() {
+        let d = scratch("plain");
+        rar(&d.join("a.rar"), None);
+        let out = d.join("out");
+        assert!(matches!(
+            unpack_rar(&d.join("a.rar"), &out),
+            RarOutcome::Done
+        ));
+        assert_eq!(
+            fs::read_to_string(out.join("Mod/common/c.dds")).unwrap(),
+            "c"
+        );
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_password_is_reported_not_retried() {
+        let d = scratch("pw");
+        rar(&d.join("a.rar"), Some("secret"));
+        assert!(matches!(
+            unpack_rar(&d.join("a.rar"), &d.join("out")),
+            RarOutcome::Password
+        ));
+        fs::remove_dir_all(&d).unwrap();
+    }
 }
 
 #[cfg(all(test, unix))]

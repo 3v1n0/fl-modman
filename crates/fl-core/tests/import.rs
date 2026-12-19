@@ -157,6 +157,55 @@ fn an_ambiguous_archive_lists_candidates_and_takes_a_root() {
     assert!(err.to_string().contains("already exists"), "{err}");
 }
 
+/// A RAR5 archive of `files`, written at test time (no third-party archives in the repo).
+fn rar(path: &std::path::Path, files: &[(&str, &str)], password: Option<&str>) {
+    let mut b = rars::Builder::new(rars::ArchiveVersion::Rar50)
+        .password(password.map(|p| p.as_bytes().to_vec()));
+    for (name, body) in files {
+        b.add_bytes(
+            name.as_bytes().to_vec(),
+            body.as_bytes().to_vec(),
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    b.write_to_path(path, None).unwrap();
+}
+
+#[test]
+fn rar_archives_are_extracted_in_process() {
+    let (_, mut ws) = lab("imp-rar");
+    let src = fresh("imp-rar-src");
+    let path = src.join("Ref Cam.rar");
+    rar(
+        &path,
+        &[("RefCam/Asset/model/c.ftex", "c"), ("Readme.txt", "r")],
+        None,
+    );
+    let m = import(&mut ws, &path, Options::default()).unwrap();
+    assert_eq!((m.id.as_str(), m.kind.describe()), ("ref-cam", "Livecpk"));
+    assert_eq!(m.files, ["SiderAddons/livecpk/RefCam/Asset/model/c.ftex"]);
+}
+
+#[test]
+fn a_rar_with_a_password_says_so() {
+    let (_, mut ws) = lab("imp-rar-pw");
+    let src = fresh("imp-rar-pw-src");
+    let path = src.join("locked.rar");
+    rar(
+        &path,
+        &[("Locked/common/render/c.dds", "c")],
+        Some("secret"),
+    );
+    let err = import(&mut ws, &path, Options::default())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("password"), "{err}");
+    assert!(!ws.dir.join("staging/archive").exists());
+}
+
 #[test]
 fn zip_and_7z_archives_are_extracted() {
     let (_, mut ws) = lab("imp-archives");

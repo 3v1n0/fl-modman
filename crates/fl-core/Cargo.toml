@@ -14,9 +14,11 @@ sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 sevenz-rust2.workspace = true
+rars.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+rars = { workspace = true, features = ["write"] }
 sevenz-rust2 = { workspace = true, features = ["compress"] }
 
 [target.'cfg(windows)'.dependencies]
