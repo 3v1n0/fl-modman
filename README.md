@@ -113,6 +113,19 @@ it is. That snapshot is your base.
 
 rar archives need `7z`, `7zz`, `unrar` or `bsdtar` on the system; zip and 7z work out of the box.
 
+### Windows
+
+1. Download `fl-modman-<version>-windows-x86_64.zip` from
+   [Releases](https://github.com/NoRoboto/fl-modman/releases/latest) and check it in PowerShell:
+   `(Get-FileHash fl-modman-<version>-windows-x86_64.zip).Hash` must match the `.sha256` file.
+2. Extract it anywhere and run `fl-modman-gui.exe`. `fl-modman.exe` is the CLI.
+
+Detection looks in `~\Games`, `C:\Games`, `D:\Games`, the Desktop and the Steam libraries; you can
+also browse to the game folder yourself. Game settings are read from
+`Documents\SPGAME\Football Life`. rar archives need [7-Zip](https://www.7-zip.org/) installed (the
+default `C:\Program Files\7-Zip` is found without PATH changes); Windows' own `tar` is tried last.
+The Proton launch options below are only for Linux.
+
 | Gamepad | Keyboard | |
 |:-:|:-:|---|
 | <kbd>L1</kbd> <kbd>R1</kbd> | <kbd>Q</kbd> <kbd>E</kbd> | switch tabs |

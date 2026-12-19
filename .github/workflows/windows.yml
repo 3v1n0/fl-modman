@@ -1,0 +1,38 @@
+name: windows
+
+on:
+  push:
+    branches: [main, feat/windows]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust 1.96
+        run: rustup toolchain install 1.96.0 --profile minimal && rustup default 1.96.0
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build
+        run: cargo build --release --locked -p fl-gui -p fl-cli
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (cargo pkgid -p fl-gui) -replace '.*[#@]', ''
+          $name = "fl-modman-$version-windows-x86_64"
+          New-Item -ItemType Directory -Force dist/$name | Out-Null
+          Copy-Item target/release/fl-modman-gui.exe, target/release/fl-modman.exe, LICENSE, README.md dist/$name/
+          Compress-Archive -Path dist/$name/* -DestinationPath dist/$name.zip -Force
+          $hash = (Get-FileHash dist/$name.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File -Encoding ascii -NoNewline dist/$name.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fl-modman-windows
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
