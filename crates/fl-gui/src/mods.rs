@@ -35,10 +35,16 @@ pub fn base_header(n: usize, open: bool) -> (String, String) {
     (format!("{arrow}  Already in the game"), format!("{n}"))
 }
 
-/// The conflicts `id` takes part in.
-pub fn badges(id: &str, conflicts: &[Conflict]) -> Vec<String> {
-    let mine = conflicts.iter().filter(|c| c.winner == id || c.loser == id);
-    mine.map(Conflict::to_string).collect()
+/// The files `id` wins over other mods and loses to them, summed over its conflicts.
+pub fn overlap(id: &str, conflicts: &[Conflict]) -> (usize, usize) {
+    let sum = |f: &dyn Fn(&Conflict) -> bool| {
+        conflicts
+            .iter()
+            .filter(|c| f(c))
+            .map(|c| c.items.len())
+            .sum()
+    };
+    (sum(&|c| c.winner == id), sum(&|c| c.loser == id))
 }
 
 /// The plan as the confirm dialog shows it.
@@ -563,15 +569,14 @@ fn board(
         ))
         .galley(pos2(x, inner.top()), name, Color32::WHITE);
         let meta = app.cache.as_ref().map(|c| c.meta(id)).unwrap_or_default();
-        let conflict = badges(id, &app.conflicts)
-            .into_iter()
-            .next()
-            .unwrap_or_default();
-        let line = if conflict.is_empty() {
-            meta
-        } else {
-            format!("{meta}    {conflict}")
-        };
+        let (won, lost) = overlap(id, &app.conflicts);
+        let mut line = meta;
+        if won > 0 {
+            line += &format!("    wins {won} files");
+        }
+        if lost > 0 {
+            line += &format!("    loses {lost} files");
+        }
         let g = p.layout(line, theme::semi(14.0), tint(ui::TEXT2), inner.right() - x);
         p.galley(pos2(x, inner.top() + 32.0), g, Color32::WHITE);
     }
@@ -617,6 +622,7 @@ fn board(
     );
     let mut clicked = None;
     let line_h = pitch.height() / groups.len().max(1) as f32;
+    let mut placed: Vec<(usize, Pos2)> = Vec::new();
     for (gi, g) in groups.iter().enumerate() {
         let shown = cap(g, f.cap, list, focused);
         let per_row = (((pitch.width() - S2 + 8.0) / (f.cell + 8.0)).floor() as usize).max(1);
@@ -630,10 +636,40 @@ fn board(
                 x0 + col as f32 * (f.cell + 8.0) + f.cell / 2.0,
                 top + row as f32 * (f.d + 22.0) + f.d / 2.0,
             );
-            let fill = kinds.get(*t).map_or(ui::TEXT2, |k| ui::kind_color(k));
-            if let Some(li) = token(ui, &ctx, *t, c, f.d, list, changes, focused, true, fill) {
-                clicked = Some(li);
-            }
+            placed.push((*t, c));
+        }
+    }
+    // Overlaps: a faint chalk line for every conflict; the focused mod's in green (it wins) or
+    // red (it loses), with the number of files halfway along.
+    let at = |id: &str| {
+        let li = list.iter().position(|m| m == id)?;
+        placed.iter().find(|(t, _)| *t == li).map(|(_, c)| *c)
+    };
+    for c in &app.conflicts {
+        let (Some(a), Some(b)) = (at(&c.winner), at(&c.loser)) else {
+            continue;
+        };
+        let mine = focused.is_some_and(|f| f == c.winner || f == c.loser);
+        if !mine {
+            p.line_segment([a, b], Stroke::new(1.5, ui::CHALK));
+            continue;
+        }
+        let color = if focused == Some(c.winner.as_str()) {
+            ui::ON
+        } else {
+            ui::OFF
+        };
+        p.line_segment([a, b], Stroke::new(3.0, color));
+        let mid = a + (b - a) / 2.0;
+        let g = p.layout_no_wrap(c.items.len().to_string(), theme::display(14.0), ACCENT_INK);
+        let pill = Rect::from_center_size(mid, g.size() + vec2(12.0, 4.0));
+        p.rect_filled(pill, pill.height() / 2.0, color);
+        p.galley(pill.center() - g.size() / 2.0, g, ACCENT_INK);
+    }
+    for (t, c) in placed {
+        let fill = kinds.get(t).map_or(ui::TEXT2, |k| ui::kind_color(k));
+        if let Some(li) = token(ui, &ctx, t, c, f.d, list, changes, focused, true, fill) {
+            clicked = Some(li);
         }
     }
     let bench = Rect::from_min_max(pos2(inner.left(), inner.bottom() - bench_h), inner.max);
@@ -850,14 +886,15 @@ mod tests {
     }
 
     #[test]
-    fn badges_name_both_sides() {
-        let c = [conflict("b", "a", 3), conflict("c", "b", 1)];
-        assert_eq!(badges("a", &c), ["b overrides 3 file(s) of a"]);
-        assert_eq!(
-            badges("b", &c),
-            ["b overrides 3 file(s) of a", "c overrides 1 file(s) of b"]
-        );
-        assert!(badges("d", &c).is_empty());
+    fn overlap_sums_the_files_won_and_lost() {
+        let c = [
+            conflict("b", "a", 3),
+            conflict("c", "b", 1),
+            conflict("b", "d", 2),
+        ];
+        assert_eq!(overlap("b", &c), (5, 1));
+        assert_eq!(overlap("a", &c), (0, 3));
+        assert_eq!(overlap("x", &c), (0, 0));
     }
 
     #[test]
