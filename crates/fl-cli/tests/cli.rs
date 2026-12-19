@@ -176,6 +176,7 @@ fn init_import_apply_history_settings() {
     #[cfg(not(windows))]
     assert!(ok && out.contains(r#"WINEDLLOVERRIDES="lsteamclient=d;steamclient64=n;steam_api64=n,b;winmm=n,b" %command%"#), "{out}");
     let (ok, out) = fl(&root, &["detect"]);
+    let g = g.replace('/', std::path::MAIN_SEPARATOR_STR); // detection prints OS separators
     assert!(ok && out.contains(&format!("game   {g}")), "{out}");
 }
 
