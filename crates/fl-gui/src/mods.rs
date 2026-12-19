@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use eframe::egui::epaint::QuadraticBezierShape;
 use eframe::egui::{
     Align, Button, Color32, Frame, Label, Layout, Margin, Pos2, Rect, RichText, ScrollArea, Sense,
     Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
@@ -673,9 +674,24 @@ fn board(
         let (Some(a), Some(b)) = (at(&c.winner), at(&c.loser)) else {
             continue;
         };
+        // An arc bowing upwards, so the line never runs over the tokens between the two.
+        let along = b - a;
+        let mut bend = vec2(-along.y, along.x).normalized();
+        if bend.y > 0.0 {
+            bend = -bend;
+        }
+        let ctrl = a + along / 2.0 + bend * (along.length() * 0.3 + f.d);
+        let arc = |stroke: Stroke| {
+            QuadraticBezierShape::from_points_stroke(
+                [a, ctrl, b],
+                false,
+                Color32::TRANSPARENT,
+                stroke,
+            )
+        };
         let mine = focused.is_some_and(|f| f == c.winner || f == c.loser);
         if !mine {
-            p.line_segment([a, b], Stroke::new(1.5, ui::CHALK));
+            p.add(arc(Stroke::new(1.5, ui::CHALK)));
             continue;
         }
         let color = if focused == Some(c.winner.as_str()) {
@@ -683,8 +699,11 @@ fn board(
         } else {
             ui::OFF
         };
-        p.line_segment([a, b], Stroke::new(3.0, color));
-        let mid = a + (b - a) / 2.0;
+        p.add(arc(Stroke::new(3.0, color)));
+        let mid = pos2(
+            0.25 * a.x + 0.5 * ctrl.x + 0.25 * b.x,
+            0.25 * a.y + 0.5 * ctrl.y + 0.25 * b.y,
+        );
         let g = p.layout_no_wrap(c.items.len().to_string(), theme::display(14.0), ACCENT_INK);
         let pill = Rect::from_center_size(mid, g.size() + vec2(12.0, 4.0));
         p.rect_filled(pill, pill.height() / 2.0, color);
