@@ -839,6 +839,7 @@ dependencies = [
  "egui",
  "fl-core",
  "gilrs",
+ "image",
 ]
 
 [[package]]
@@ -1188,6 +1189,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

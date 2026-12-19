@@ -16,11 +16,18 @@ pub enum Action {
     Accept,
     /// B: back or cancel.
     Back,
-    /// X: toggle the focused mod.
+    /// Space: toggle the focused mod.
     Toggle,
+    /// X: cycle the list filter (all, on, off).
+    Filter,
+    /// LT / RT: a page of rows up or down.
+    PageUp,
+    PageDown,
+    /// L3: the next background photograph.
+    Background,
     /// Y: move mode in the mod list.
     Move,
-    /// Start: jump between the list and the action column.
+    /// Start: apply on My mods; elsewhere jump between the list and the action column.
     Column,
     PrevTab,
     NextTab,
@@ -73,17 +80,21 @@ pub fn button_action(b: Button) -> Option<Action> {
     Some(match b {
         Button::South => Accept,
         Button::East => Back,
-        Button::West => Toggle,
+        Button::West => Filter,
         Button::North => Move,
         Button::Start => Column,
         Button::LeftTrigger => PrevTab,
         Button::RightTrigger => NextTab,
+        Button::LeftTrigger2 => PageUp,
+        Button::RightTrigger2 => PageDown,
+        Button::LeftThumb => Background,
         _ => return None,
     })
 }
 
-/// Desktop keys: arrows, Enter (A), Escape/Backspace (B), Space (X), M (Y), S (Start), Q/E or
-/// PageUp/Down. Not Tab: egui moves its own widget focus with it.
+/// Desktop keys: arrows, Enter (A), Escape/Backspace (B), Space (toggle), F (X), M (Y), S
+/// (Start), Q/E or PageUp/Down (tabs), [ and ] (a page), G (L3). Not Tab: egui moves its own
+/// widget focus with it.
 pub fn key_action(k: Key) -> Option<Action> {
     Some(match k {
         Key::ArrowUp => Up,
@@ -94,6 +105,10 @@ pub fn key_action(k: Key) -> Option<Action> {
         Key::Escape | Key::Backspace => Back,
         Key::Space => Toggle,
         Key::M => Move,
+        Key::F => Filter,
+        Key::G => Background,
+        Key::OpenBracket => PageUp,
+        Key::CloseBracket => PageDown,
         Key::S => Column,
         Key::Q | Key::PageUp => PrevTab,
         Key::E | Key::PageDown => NextTab,
@@ -186,5 +201,12 @@ mod tests {
         assert_eq!(button_action(Button::RightTrigger), Some(NextTab));
         assert_eq!(button_action(Button::Start), key_action(Key::S));
         assert_eq!(button_action(Button::Select), None);
+        assert_eq!(button_action(Button::West), key_action(Key::F));
+        assert_eq!(button_action(Button::LeftThumb), key_action(Key::G));
+        assert_eq!(
+            button_action(Button::LeftTrigger2),
+            key_action(Key::OpenBracket)
+        );
+        assert_eq!(key_action(Key::Space), Some(Toggle));
     }
 }

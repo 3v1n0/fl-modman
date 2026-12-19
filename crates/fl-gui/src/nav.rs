@@ -7,7 +7,7 @@
 use eframe::egui::{Align, Response, Stroke, StrokeKind, Ui};
 
 use crate::input::Action;
-use crate::ui::{ACCENT, FOCUS, RADIUS};
+use crate::ui::{FOCUS, FOCUS_COLOR, RADIUS};
 
 #[derive(Default)]
 pub struct Nav {
@@ -88,7 +88,7 @@ impl Nav {
     pub fn item(&mut self, ui: &Ui, r: &Response) -> bool {
         let activated = self.register(r.clicked());
         if self.last_focused {
-            let (stroke, rect) = (Stroke::new(FOCUS, ACCENT), r.rect.expand(FOCUS));
+            let (stroke, rect) = (Stroke::new(FOCUS, FOCUS_COLOR), r.rect.expand(FOCUS));
             ui.painter()
                 .rect_stroke(rect, RADIUS, stroke, StrokeKind::Outside);
             // The first item scrolls the area to its top (a screen's summary above it stays

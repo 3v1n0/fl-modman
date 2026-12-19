@@ -6,6 +6,7 @@
 
 mod add;
 mod app;
+mod formation;
 mod history;
 mod input;
 mod mods;
@@ -13,6 +14,7 @@ mod nav;
 mod pick;
 mod settings;
 mod storage;
+mod theme;
 mod ui;
 mod widgets;
 

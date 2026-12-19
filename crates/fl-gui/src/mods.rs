@@ -4,21 +4,27 @@
 
 use std::collections::BTreeMap;
 
-use eframe::egui::{RichText, Ui};
+use eframe::egui::{
+    Align, Button, Color32, Frame, Label, Layout, Margin, Pos2, Rect, RichText, ScrollArea, Sense,
+    Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
+};
 use fl_core::build::Conflict;
 use fl_core::plan::{Op, Plan, human_size};
 
 use crate::app::{Act, App, done};
+use crate::formation;
 use crate::input::Action;
-use crate::ui::{self, Row, WARNING};
-
-const APPLY: &str = "Apply changes";
+use crate::theme;
+use crate::ui::{self, ACCENT_INK, MUTED, Row, S1, S2, WARNING};
 
 #[derive(Default)]
 pub struct Mods {
     pub moving: bool,
     /// The "Already installed" card is expanded (collapsed by default).
     base_open: bool,
+    pub filter: Filter,
+    /// The mod the board caption shows and since when (for its fade).
+    shown: Option<(String, std::time::Instant)>,
 }
 
 /// The collapsed / expanded header of the base card: (label, meta).
@@ -117,6 +123,37 @@ fn drift(app: &mut App, ui: &mut Ui, files: &[String]) {
     }
 }
 
+/// Which mods the list shows.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    On,
+    Off,
+}
+
+impl Filter {
+    fn next(self) -> Self {
+        match self {
+            Filter::All => Filter::On,
+            Filter::On => Filter::Off,
+            Filter::Off => Filter::All,
+        }
+    }
+}
+
+/// The kind of a managed mod ("Lua", "Livecpk", …), from the cache's meta line.
+fn kind(app: &App, id: &str) -> String {
+    let meta = app.cache.as_ref().map(|c| c.meta(id)).unwrap_or_default();
+    meta.split(" · ").next().unwrap_or("Loose").to_string()
+}
+
+/// The lines of the pitch, attack first.
+const LINES: [&str; 5] = ["Stadium", "Lua", "Livecpk", "Download", "Loose"];
+const PAGE: usize = 6;
+const ROW: f32 = 40.0;
+const CUT: f32 = 14.0;
+
 pub fn show(app: &mut App, ui: &mut Ui) {
     if let Some(n) = app.pending {
         return pending(app, ui, n);
@@ -128,9 +165,41 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         return;
     };
     let (list, disabled) = (ws.state.mods.clone(), ws.state.disabled.clone());
+    let enabled = ws.enabled();
+    let applied = app
+        .applied
+        .as_ref()
+        .map(|a| a.1.clone())
+        .unwrap_or_default();
+    let changes = formation::changes(&enabled, &applied);
     let n = list.len();
+
+    if app.nav.take(Action::Background) {
+        app.bg = (app.bg + 1) % theme::BACKGROUNDS.len();
+    }
+    let mut moving = app.mods.moving;
+    if app.nav.take(Action::Filter) && !moving {
+        app.mods.filter = app.mods.filter.next();
+        app.nav.set_focus(0);
+    }
+    if moving {
+        app.mods.filter = Filter::All;
+    }
+    let shown = |i: &usize| match app.mods.filter {
+        Filter::All => true,
+        Filter::On => !disabled.contains(&list[*i]),
+        Filter::Off => disabled.contains(&list[*i]),
+    };
+    let visible: Vec<usize> = (0..n).filter(shown).collect();
     let focus = app.nav.focus;
-    let mut moving = app.mods.moving && focus < n;
+    if app.nav.take(Action::PageUp) {
+        app.nav.set_focus(focus.saturating_sub(PAGE));
+    }
+    if app.nav.take(Action::PageDown) && !visible.is_empty() {
+        app.nav.set_focus((focus + PAGE).min(visible.len() - 1));
+    }
+    let focus = app.nav.focus;
+    moving &= focus < visible.len();
     let mut swap = None;
     if moving {
         if app.nav.take(Action::Up) && focus > 0 {
@@ -140,51 +209,64 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         }
         moving &= !(app.nav.take(Action::Back) || app.nav.take(Action::Accept));
     }
+    // Start applies from anywhere on this screen (Right still reaches the button).
+    let mut apply = !moving && app.nav.take(Action::Column);
+
+    let full = ui.available_rect_before_wrap();
+    let gap = S2;
+    let plan_w = (full.width() * 0.26).clamp(230.0, 330.0);
+    let with_board = full.width() >= 820.0;
+    let rest = full.width() - plan_w - gap * if with_board { 2.0 } else { 1.0 };
+    let list_w = if with_board { rest * 0.5 } else { rest };
+    let list_r = Rect::from_min_size(full.min, vec2(list_w, full.height()));
+    let board_r = Rect::from_min_size(
+        pos2(list_r.right() + gap, full.top()),
+        vec2(rest - list_w, full.height()),
+    );
+    let plan_r = Rect::from_min_max(pos2(full.right() - plan_w, full.top()), full.max);
+
+    // List: strips in load order
     let (mut toggle, mut drop_on) = (None, None);
     let cache = app.cache.clone();
     let installed = cache.as_ref().map(|c| c.installed()).unwrap_or_default();
-    let split = ui::Split::new(ui, &[APPLY]);
-    split.body(ui, |ui| {
-        ui::card(ui, "Load order: the lower mod wins", |ui| {
-            for (i, id) in list.iter().enumerate() {
-                let badges = badges(id, &app.conflicts);
-                let hot = moving && i == focus;
-                let (name, mut meta) = match &cache {
-                    Some(c) => (c.label(id), c.meta(id)),
-                    None => (id.clone(), String::new()),
-                };
-                if hot {
-                    meta = "↕ moving".into();
-                }
-                let row = ui.horizontal(|ui| {
-                    ui.dnd_drag_source(ui.scope_id().with(("drag", i)), i, |ui| {
-                        ui.label(RichText::new("☰").color(ui::MUTED))
-                    });
-                    let row = Row {
-                        hot,
-                        badges: &badges,
-                        ..Row::new(format!("{}. {name}", i + 1), meta)
-                    };
-                    row.show(ui, |ui| ui::toggle(ui, !disabled.contains(id)))
-                });
-                if let Some(src) = row.response.dnd_release_payload::<usize>() {
-                    drop_on = Some((*src, i));
-                }
-                if app.nav.item(ui, &row.inner) || app.nav.on_focused(Action::Toggle) {
-                    toggle = Some(i);
-                }
-                if app.nav.on_focused(Action::Move) {
-                    moving = !moving;
-                }
+    let mut lu = ui.new_child(UiBuilder::new().id_salt("list").max_rect(list_r));
+    let filter_click = list_header(&mut lu, app.mods.filter, n, enabled.len());
+    if let Some(f) = filter_click {
+        app.mods.filter = f;
+        app.nav.set_focus(0);
+    }
+    let area = ScrollArea::vertical()
+        .auto_shrink([false; 2])
+        .max_height(lu.available_height());
+    area.show(&mut lu, |ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        for (vi, &li) in visible.iter().enumerate() {
+            let id = &list[li];
+            let on = !disabled.contains(id);
+            let pending =
+                changes.off.contains(id) || changes.on.contains(id) || changes.moved.contains(id);
+            let hot = moving && vi == focus;
+            let (r, resp) = ui.allocate_exact_size(
+                vec2(ui.available_width() - S1, ROW),
+                Sense::click_and_drag(),
+            );
+            strip(ui, r, li + 1, id, &kind(app, id), on, pending, hot);
+            resp.dnd_set_drag_payload(li);
+            if let Some(src) = resp.dnd_release_payload::<usize>() {
+                drop_on = Some((*src, li));
             }
-            if n == 0 {
-                ui.weak("No managed mods yet: add one in Add mod.");
+            if app.nav.item(ui, &resp) || app.nav.on_focused(Action::Toggle) {
+                toggle = Some(li);
             }
-        });
-        if installed.is_empty() {
-            return;
+            if app.nav.on_focused(Action::Move) {
+                moving = !moving;
+            }
         }
-        ui::card(ui, "", |ui| {
+        if n == 0 {
+            ui.weak("No managed mods yet: add one in Add mod.");
+        }
+        if !installed.is_empty() && app.mods.filter == Filter::All {
+            ui.add_space(S1);
             let (label, meta) = base_header(installed.len(), app.mods.base_open);
             if Row::new(label, meta).nav(ui, &mut app.nav) {
                 app.mods.base_open ^= true;
@@ -196,10 +278,43 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 };
                 row.nav(ui, &mut app.nav);
             }
-        });
+        }
     });
+
+    // Board: the focused mod, the pitch and the bench
+    let focused = visible.get(focus).map(|&li| list[li].clone());
+    if with_board {
+        let mut bu = ui.new_child(UiBuilder::new().id_salt("board").max_rect(board_r));
+        if let Some(li) = board(
+            app,
+            &mut bu,
+            board_r,
+            &list,
+            &disabled,
+            &changes,
+            focused.as_deref(),
+        ) {
+            match visible.iter().position(|v| *v == li) {
+                Some(vi) => app.nav.set_focus(vi),
+                None => {
+                    app.mods.filter = Filter::All;
+                    app.nav.set_focus(li);
+                }
+            }
+        }
+    }
+
+    // Plan: the substitution board and Apply
+    let mut pu = ui.new_child(UiBuilder::new().id_salt("plan").max_rect(plan_r));
+    subs(&mut pu, &changes, &list);
+    let btn = Rect::from_min_max(pos2(plan_r.left(), plan_r.bottom() - 52.0), plan_r.max);
+    app.nav.column();
+    let resp = pu.allocate_rect(btn, Sense::click());
+    apply_button(&pu, btn, changes.count());
+    apply |= app.nav.item(&pu, &resp);
+    ui.advance_cursor_after_rect(full);
+
     app.mods.moving = moving;
-    let apply = split.actions(ui, &mut app.nav, &[APPLY]).is_some();
     let Some(ws) = &mut app.ws else {
         return;
     };
@@ -216,21 +331,422 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         app.changed();
     }
     if apply {
-        app.with_ws("Checking the game files…", |ws| {
+        let summary = change_lines(&changes);
+        app.with_ws("Checking the game files…", move |ws| {
             ws.refuse_running()?;
             let list = ws.enabled();
             let plan = ws.apply(&list, "apply", false, true)?.0;
             Ok(Box::new(move |app: &mut App| match plan.ops.is_empty() {
                 true => app.info("Nothing to change: the game already matches the list."),
                 false => app.ask(
-                    "Apply these changes?",
-                    plan_summary(&plan),
+                    "Apply to the game?",
+                    format!("{summary}{}", plan_summary(&plan)),
                     "Apply",
                     Act::Apply,
                 ),
             }))
         });
     }
+}
+
+/// "Off: a, b" / "On: c" / "Moved: d", one line each, for the confirm.
+pub fn change_lines(c: &formation::Changes) -> String {
+    let mut s = String::new();
+    for (label, ids) in [("Off", &c.off), ("On", &c.on), ("Moved", &c.moved)] {
+        if !ids.is_empty() {
+            s += &format!("{label}: {}\n", ids.join(", "));
+        }
+    }
+    if !s.is_empty() {
+        s.push('\n');
+    }
+    s
+}
+
+/// "Load order" on a plate and the All / On / Off pills; the pill clicked, if any.
+fn list_header(ui: &mut Ui, f: Filter, total: usize, on: usize) -> Option<Filter> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        let g = ui
+            .painter()
+            .layout_no_wrap("Load order".into(), theme::display(18.0), ACCENT_INK);
+        let (r, _) =
+            ui.allocate_exact_size(vec2(g.size().x + 2.0 * S2 + CUT, 30.0), Sense::hover());
+        theme::plate(ui.painter(), r, ui::ACCENT, CUT, false);
+        ui.painter().galley(
+            pos2(r.left() + S2, r.center().y - g.size().y / 2.0),
+            g,
+            ACCENT_INK,
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let pills = [
+                (Filter::Off, "Off", total - on),
+                (Filter::On, "On", on),
+                (Filter::All, "All", total),
+            ];
+            for (which, label, count) in pills {
+                let current = f == which;
+                let text = RichText::new(format!("{label} {count}")).font(theme::display(15.0));
+                let text = text.color(if current { ACCENT_INK } else { ui::TEXT2 });
+                let b = Button::new(text)
+                    .fill(if current { ui::ACCENT } else { ui::PLATE })
+                    .corner_radius(12);
+                if ui.add(b.stroke(Stroke::NONE)).clicked() {
+                    picked = Some(which);
+                }
+            }
+        });
+    });
+    ui.add_space(S1);
+    picked
+}
+
+/// One strip: the position block in the kind colour (grey when off), the name, a lime underline
+/// while the mod has an unapplied change, the focus-lime fill while it is being moved.
+#[allow(clippy::too_many_arguments)]
+fn strip(ui: &Ui, r: Rect, pos: usize, id: &str, kind: &str, on: bool, pending: bool, hot: bool) {
+    let p = ui.painter();
+    let fill = if hot { ui::FOCUS_COLOR } else { ui::PLATE };
+    theme::plate(p, r, fill, CUT, false);
+    let block = Rect::from_min_size(r.min, vec2(40.0, r.height()));
+    p.rect_filled(
+        block,
+        0.0,
+        if on {
+            ui::kind_color(kind)
+        } else {
+            ui::PANEL_HI
+        },
+    );
+    let num_color = if on { ACCENT_INK } else { MUTED };
+    let g = p.layout_no_wrap(pos.to_string(), theme::display(18.0), num_color);
+    p.galley(block.center() - g.size() / 2.0, g, num_color);
+    let color = match () {
+        _ if hot => ACCENT_INK,
+        _ if on => ui::TEXT,
+        _ => MUTED,
+    };
+    let max_w = r.width() - 40.0 - 2.0 * S2 - CUT;
+    let g = p.layout(id.to_owned(), theme::display(18.0), color, f32::INFINITY);
+    let clip = Rect::from_min_size(pos2(block.right() + S2, r.top()), vec2(max_w, r.height()));
+    p.with_clip_rect(clip)
+        .galley(pos2(clip.left(), r.center().y - g.size().y / 2.0), g, color);
+    if pending {
+        let y = r.bottom() - 1.5;
+        p.line_segment(
+            [pos2(r.left(), y), pos2(r.right() - CUT, y)],
+            Stroke::new(3.0, ui::FOCUS_COLOR),
+        );
+    }
+}
+
+/// The chalkboard: the focused mod's caption, the switched-on mods on the pitch in lines by
+/// kind, the switched-off ones on the bench. The list index of a token clicked, if any.
+fn board(
+    app: &mut App,
+    ui: &mut Ui,
+    r: Rect,
+    list: &[String],
+    disabled: &std::collections::BTreeSet<String>,
+    changes: &formation::Changes,
+    focused: Option<&str>,
+) -> Option<usize> {
+    let ctx = ui.ctx().clone();
+    let p = ui.painter().clone();
+    p.rect_filled(r, ui::RADIUS, ui::SLATE);
+    let inner = r.shrink(S2);
+    // Caption, fading in when the focused mod changes
+    let now = std::time::Instant::now();
+    if app.mods.shown.as_ref().map(|s| s.0.as_str()) != focused {
+        app.mods.shown = focused.map(|f| (f.to_string(), now));
+    }
+    let alpha = app
+        .mods
+        .shown
+        .as_ref()
+        .map_or(1.0, |s| (now - s.1).as_secs_f32() / 0.2)
+        .min(1.0);
+    if alpha < 1.0 {
+        ctx.request_repaint();
+    }
+    let cap_h = 64.0;
+    if let Some(id) = focused {
+        let li = list.iter().position(|m| m == id).unwrap_or(0);
+        let k = kind(app, id);
+        let tint = |c: Color32| c.gamma_multiply(alpha);
+        let no = p.layout_no_wrap(
+            (li + 1).to_string(),
+            theme::display(46.0),
+            tint(ui::kind_color(&k)),
+        );
+        let no_w = no.size().x;
+        p.galley(pos2(inner.left(), inner.top()), no, Color32::WHITE);
+        let x = inner.left() + no_w + S2;
+        let name = p.layout_no_wrap(id.to_owned(), theme::display(24.0), tint(ui::TEXT));
+        p.with_clip_rect(Rect::from_min_max(
+            pos2(x, inner.top()),
+            pos2(inner.right(), inner.top() + 30.0),
+        ))
+        .galley(pos2(x, inner.top()), name, Color32::WHITE);
+        let meta = app.cache.as_ref().map(|c| c.meta(id)).unwrap_or_default();
+        let conflict = badges(id, &app.conflicts)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        let line = if conflict.is_empty() {
+            meta
+        } else {
+            format!("{meta}    {conflict}")
+        };
+        let g = p.layout(line, theme::semi(14.0), tint(ui::TEXT2), inner.right() - x);
+        p.galley(pos2(x, inner.top() + 32.0), g, Color32::WHITE);
+    }
+    // Pitch and bench
+    let bench_h = 72.0;
+    let pitch = Rect::from_min_max(
+        pos2(inner.left(), inner.top() + cap_h + S1),
+        pos2(inner.right(), inner.bottom() - bench_h - S1),
+    );
+    let chalk = Stroke::new(2.0, ui::CHALK);
+    p.rect_stroke(pitch, 6.0, chalk, StrokeKind::Inside);
+    p.line_segment(
+        [
+            pos2(pitch.left(), pitch.center().y),
+            pos2(pitch.right(), pitch.center().y),
+        ],
+        chalk,
+    );
+    p.circle_stroke(
+        pitch.center(),
+        pitch.width().min(pitch.height()) * 0.17,
+        chalk,
+    );
+
+    let kinds: Vec<String> = list.iter().map(|m| kind(app, m)).collect();
+    let on: Vec<usize> = (0..list.len())
+        .filter(|i| !disabled.contains(&list[*i]))
+        .collect();
+    let groups: Vec<Vec<usize>> = LINES
+        .iter()
+        .map(|l| {
+            on.iter()
+                .copied()
+                .filter(|i| kinds[*i] == *l)
+                .collect::<Vec<_>>()
+        })
+        .filter(|g| !g.is_empty())
+        .collect();
+    let f = formation::fit(
+        &groups.iter().map(Vec::len).collect::<Vec<_>>(),
+        pitch.width() - S2,
+        pitch.height() - S2,
+    );
+    let mut clicked = None;
+    let line_h = pitch.height() / groups.len().max(1) as f32;
+    for (gi, g) in groups.iter().enumerate() {
+        let shown = cap(g, f.cap, list, focused);
+        let per_row = (((pitch.width() - S2 + 8.0) / (f.cell + 8.0)).floor() as usize).max(1);
+        let rows = shown.len().div_ceil(per_row);
+        let top = pitch.top() + gi as f32 * line_h + (line_h - rows as f32 * (f.d + 22.0)) / 2.0;
+        for (k, t) in shown.iter().enumerate() {
+            let (row, col) = (k / per_row, k % per_row);
+            let in_row = (shown.len() - row * per_row).min(per_row);
+            let x0 = pitch.center().x - (in_row as f32 * (f.cell + 8.0) - 8.0) / 2.0;
+            let c = pos2(
+                x0 + col as f32 * (f.cell + 8.0) + f.cell / 2.0,
+                top + row as f32 * (f.d + 22.0) + f.d / 2.0,
+            );
+            let fill = kinds.get(*t).map_or(ui::TEXT2, |k| ui::kind_color(k));
+            if let Some(li) = token(ui, &ctx, *t, c, f.d, list, changes, focused, true, fill) {
+                clicked = Some(li);
+            }
+        }
+    }
+    let bench = Rect::from_min_max(pos2(inner.left(), inner.bottom() - bench_h), inner.max);
+    p.rect_filled(bench, 6.0, ui::PLATE);
+    let label = p.layout_no_wrap("Bench".into(), theme::display(13.0), MUTED);
+    p.galley(
+        pos2(bench.left() + S1, bench.center().y - label.size().y / 2.0),
+        label,
+        MUTED,
+    );
+    let off: Vec<usize> = (0..list.len())
+        .filter(|i| disabled.contains(&list[*i]))
+        .collect();
+    let d = f.d.min(28.0);
+    let per_row = (((bench.width() - 64.0) / (f.cell.min(54.0) + 6.0)).floor() as usize).max(1);
+    let shown = cap(&off, per_row * 2, list, focused);
+    let rows = shown.len().div_ceil(per_row).max(1) as f32;
+    for (k, t) in shown.iter().enumerate() {
+        let (row, col) = (k / per_row, k % per_row);
+        let c = pos2(
+            bench.left() + 56.0 + col as f32 * (f.cell.min(54.0) + 6.0) + d / 2.0,
+            bench.center().y - (rows - 1.0) * (d + 4.0) / 2.0 + row as f32 * (d + 8.0),
+        );
+        if let Some(li) = token(
+            ui,
+            &ctx,
+            *t,
+            c,
+            d,
+            list,
+            changes,
+            focused,
+            false,
+            ui::PANEL_HI,
+        ) {
+            clicked = Some(li);
+        }
+    }
+    clicked
+}
+
+/// A line's tokens, at most `cap`: the last slot becomes "+N" (`usize::MAX`), and the focused
+/// mod stays visible even past the cap.
+fn cap(g: &[usize], cap: usize, list: &[String], focused: Option<&str>) -> Vec<usize> {
+    if g.len() <= cap {
+        return g.to_vec();
+    }
+    let mut keep: Vec<usize> = g[..cap - 1].to_vec();
+    if let Some(fi) = g
+        .iter()
+        .position(|i| Some(list[*i].as_str()) == focused)
+        .filter(|fi| *fi >= cap - 1)
+    {
+        keep[cap - 2] = g[fi];
+    }
+    keep.push(usize::MAX - (g.len() - keep.len()));
+    keep
+}
+
+/// One token: a disc in the kind colour (grey on the bench) with the position; the name shows
+/// on the focused token and on tokens with a change. It slides to a new place. The list index
+/// when clicked.
+#[allow(clippy::too_many_arguments)]
+fn token(
+    ui: &mut Ui,
+    ctx: &eframe::egui::Context,
+    li: usize,
+    target: Pos2,
+    d: f32,
+    list: &[String],
+    changes: &formation::Changes,
+    focused: Option<&str>,
+    on_pitch: bool,
+    fill: Color32,
+) -> Option<usize> {
+    let p = ui.painter().clone();
+    if li > list.len() {
+        // "+N"
+        let more = usize::MAX - li;
+        p.circle_filled(target, d / 2.0, ui::PANEL_HI);
+        let g = p.layout_no_wrap(
+            format!("+{more}"),
+            theme::display((d * 0.42).max(11.0)),
+            ui::TEXT,
+        );
+        p.galley(target - g.size() / 2.0, g, ui::TEXT);
+        return None;
+    }
+    let id = &list[li];
+    let x = ctx.animate_value_with_time(ui.make_persistent_id(("tok-x", id)), target.x, 0.22);
+    let y = ctx.animate_value_with_time(ui.make_persistent_id(("tok-y", id)), target.y, 0.22);
+    let c = pos2(x, y);
+    let fill = if on_pitch { fill } else { ui::PANEL_HI };
+    p.circle_filled(c, d / 2.0, fill);
+    let ring = match () {
+        _ if Some(id.as_str()) == focused => Some(ui::FOCUS_COLOR),
+        _ if changes.on.contains(id) => Some(ui::ON),
+        _ if changes.off.contains(id) => Some(ui::OFF),
+        _ if changes.moved.contains(id) => Some(ui::FOCUS_COLOR),
+        _ => None,
+    };
+    if let Some(color) = ring {
+        p.circle_stroke(c, d / 2.0 + 2.5, Stroke::new(2.5, color));
+    }
+    let small = d < 24.0;
+    if !small || Some(id.as_str()) == focused {
+        let color = if on_pitch { ACCENT_INK } else { ui::TEXT2 };
+        let g = p.layout_no_wrap(
+            (li + 1).to_string(),
+            theme::display((d * 0.46).max(11.0)),
+            color,
+        );
+        p.galley(c - g.size() / 2.0, g, color);
+    }
+    if ring.is_some() {
+        let g = p.layout_no_wrap(formation::short(id), theme::semi(11.0), ui::TEXT);
+        p.galley(
+            pos2(c.x - g.size().x / 2.0, c.y + d / 2.0 + 3.0),
+            g,
+            ui::TEXT,
+        );
+    }
+    let r = Rect::from_center_size(c, vec2(d + 6.0, d + 6.0));
+    let resp = ui.interact(r, ui.make_persistent_id(("tok", id)), Sense::click());
+    resp.on_hover_text(id).clicked().then_some(li)
+}
+
+/// The substitution board: Off, On and Moved, each only when it has a mod.
+fn subs(ui: &mut Ui, c: &formation::Changes, list: &[String]) {
+    let pos = |id: &String| list.iter().position(|m| m == id).map_or(0, |i| i + 1);
+    let mut any = false;
+    for (label, color, ids) in [
+        ("Off", ui::OFF, &c.off),
+        ("On", ui::ON, &c.on),
+        ("Moved", ui::FOCUS_COLOR, &c.moved),
+    ] {
+        if ids.is_empty() {
+            continue;
+        }
+        any = true;
+        Frame::new()
+            .fill(ui::PLATE)
+            .inner_margin(Margin::symmetric(S2 as i8, S1 as i8))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(RichText::new(label).font(theme::display(15.0)).color(color));
+                for id in ids {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(pos(id).to_string())
+                                .font(theme::display(20.0))
+                                .color(color),
+                        );
+                        ui.add(
+                            Label::new(
+                                RichText::new(id).font(theme::display(20.0)).color(ui::TEXT),
+                            )
+                            .truncate(),
+                        );
+                    });
+                }
+            });
+        ui.add_space(3.0);
+    }
+    if !any {
+        ui.label(RichText::new("Nothing to apply.").color(MUTED));
+    }
+}
+
+/// The Apply pill: white, the Start glyph, the number of changes.
+fn apply_button(ui: &Ui, r: Rect, n: usize) {
+    let p = ui.painter();
+    p.rect_filled(r, r.height() / 2.0, ui::ACCENT);
+    let label = if n > 0 {
+        format!("Apply changes ({n})")
+    } else {
+        "Apply changes".into()
+    };
+    let g = p.layout_no_wrap(label, theme::display(19.0), ACCENT_INK);
+    let glyph_w = 50.0;
+    let x = r.center().x - (g.size().x + glyph_w) / 2.0;
+    theme::glyph(p, pos2(x + 20.0, r.center().y), "Start", ACCENT_INK, 22.0);
+    p.galley(
+        pos2(x + glyph_w, r.center().y - g.size().y / 2.0),
+        g,
+        ACCENT_INK,
+    );
 }
 
 #[cfg(test)]

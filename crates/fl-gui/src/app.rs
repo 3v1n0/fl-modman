@@ -73,15 +73,6 @@ impl Cache {
         };
         format!("{kind} · {} file(s)", puts.len())
     }
-
-    /// The mod id, with its display name when that differs.
-    pub fn label(&self, id: &str) -> String {
-        let name = self.pkgs.get(id).and_then(|p| p.manifest.name.as_deref());
-        match name.filter(|n| *n != id) {
-            Some(n) => format!("{id}   ({n})"),
-            None => id.into(),
-        }
-    }
 }
 
 /// What a finished background job does to the app (on the UI thread).
@@ -201,6 +192,12 @@ pub struct App {
     pub history: history::History,
     pub settings: settings::Settings,
     pub storage: storage::Storage,
+    backdrop: crate::theme::Backdrop,
+    /// The background photograph (index into [`crate::theme::BACKGROUNDS`]).
+    pub bg: usize,
+    /// The last complete generation and the mods it applied, for the score bug and the
+    /// substitution board.
+    pub applied: Option<(u32, Vec<String>)>,
 }
 
 impl App {
@@ -315,6 +312,8 @@ impl App {
         match Workspace::open(&dir) {
             Ok(ws) => {
                 let hist = ws.history().unwrap_or_default();
+                let complete = hist.iter().rev().find(|g| g.1.status == Status::Complete);
+                self.applied = complete.map(|g| (g.0, g.1.mods.clone()));
                 let mut pending = hist.iter().filter(|g| g.1.status == Status::InProgress);
                 self.pending = pending.next_back().map(|g| g.0);
                 self.ws = Some(ws);
@@ -370,30 +369,70 @@ impl App {
         }
     }
 
-    fn tabs(&mut self, ui: &mut Ui) {
-        let i = TABS.iter().position(|t| t.0 == self.tab).unwrap_or(0);
-        let mut to = None;
-        if self.nav.take(Action::PrevTab) {
-            to = Some(TABS[(i + TABS.len() - 1) % TABS.len()].0);
-        }
-        if self.nav.take(Action::NextTab) {
-            to = Some(TABS[(i + 1) % TABS.len()].0);
-        }
-        ui.horizontal(|ui| {
-            ui.weak("L1");
-            for (t, title) in TABS {
-                ui.add_space(S1);
-                if ui.selectable_label(self.tab == t, title).clicked() {
-                    to = Some(t);
-                }
+    /// The bottom dock: the tab bar (L1/R1, the current tab a white pill) over the legend of
+    /// the current screen's controls.
+    fn dock(&mut self, ui: &mut Ui, hints: &[Hint]) {
+        use crate::theme::{display, glyph};
+        if self.ws.is_some() && self.confirm.is_none() && self.busy.is_none() {
+            let i = TABS.iter().position(|t| t.0 == self.tab).unwrap_or(0);
+            let mut to = None;
+            if self.nav.take(Action::PrevTab) {
+                to = Some(TABS[(i + TABS.len() - 1) % TABS.len()].0);
             }
-            ui.add_space(S1);
-            ui.weak("R1");
-        });
-        ui.add_space(S2);
-        if let Some(t) = to {
-            self.goto(t);
+            if self.nav.take(Action::NextTab) {
+                to = Some(TABS[(i + 1) % TABS.len()].0);
+            }
+            let frame = Frame::new().fill(SURFACE).corner_radius(20).inner_margin(4);
+            frame.show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let h = 32.0;
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(44.0, h), egui::Sense::hover());
+                    glyph(ui.painter(), r.center(), "L1", ui::TEXT2, 24.0);
+                    let w = (ui.available_width() - 48.0) / TABS.len() as f32;
+                    for (t, title) in TABS {
+                        let (r, resp) =
+                            ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+                        let current = self.tab == t;
+                        if current {
+                            ui.painter().rect_filled(r, h / 2.0, ui::ACCENT);
+                        }
+                        let color = if current { ui::ACCENT_INK } else { ui::TEXT };
+                        let g = ui
+                            .painter()
+                            .layout_no_wrap(title.into(), display(19.0), color);
+                        ui.painter().galley(r.center() - g.size() / 2.0, g, color);
+                        if resp.clicked() {
+                            to = Some(t);
+                        }
+                    }
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(44.0, h), egui::Sense::hover());
+                    glyph(ui.painter(), r.center(), "R1", ui::TEXT2, 24.0);
+                });
+            });
+            if let Some(t) = to {
+                self.goto(t);
+            }
         }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (keys, what) in hints {
+                legend_keys(ui, keys);
+                ui.label(
+                    RichText::new(*what)
+                        .font(crate::theme::semi(14.0))
+                        .color(ui::TEXT2),
+                );
+                ui.add_space(S2);
+            }
+            let credit = crate::theme::BACKGROUNDS[self.bg % crate::theme::BACKGROUNDS.len()].1;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("Photograph: {credit}"))
+                        .size(11.0)
+                        .color(ui::MUTED),
+                );
+            });
+        });
     }
 
     fn banner(&mut self, ui: &mut Ui) {
@@ -451,7 +490,7 @@ impl App {
             (_, Tab::Mods) if self.pending.is_some() => vec![(A, "Select"), (B, "Quit")],
             (_, Tab::Mods) if self.drift.is_some() => vec![(A, "Select"), (B, "Close")],
             (_, Tab::Mods) if self.mods.moving => vec![(ud, "Carry"), ("[A]/[B]/[Y]", "Drop")],
-            (_, Tab::Mods) => vec![("[A]/[X]", "Toggle"), (Y, "Move"), (B, "Quit")],
+            (_, Tab::Mods) => vec![(A, "Switch"), (Y, "Move"), ("[X]", "Filter"), (B, "Quit")],
             (_, Tab::Settings | Tab::Add) if self.editing_digits() => {
                 vec![(lr, "Digit"), (ud, "Change"), (A, "Done")]
             }
@@ -469,11 +508,9 @@ impl App {
             h.push((B, "Dismiss"));
         }
         // The last frame drew an action column (a long list's buttons, on the right).
-        if self.nav.has_column() && !self.editing_digits() && !self.mods.moving {
+        let mods = self.tab == Tab::Mods && self.ws.is_some();
+        if self.nav.has_column() && !self.editing_digits() && !self.mods.moving && !mods {
             h.push(("▶/[Start]", "Actions"));
-        }
-        if self.ws.is_some() {
-            h.push(("L1/R1", "Tabs"));
         }
         h
     }
@@ -499,8 +536,11 @@ impl App {
         if self.confirm.is_some() {
             return self.confirm(ui);
         }
-        if self.ws.is_some() {
-            self.tabs(ui);
+        if let Some(ws) = &self.ws {
+            let on = ws.enabled().len();
+            let off = ws.state.mods.len() - on;
+            crate::theme::bug(ui, on, off, self.applied.as_ref().map(|a| a.0));
+            ui.add_space(S1);
         }
         self.banner(ui);
         match (&self.ws, self.tab) {
@@ -535,21 +575,25 @@ impl eframe::App for App {
         self.analyze();
         let busy = self.busy.is_some();
         self.nav.begin(if busy { Vec::new() } else { actions });
+        self.backdrop.paint(&self.ctx, self.bg);
         let hints = self.hints();
-        let bar = Frame::new()
-            .fill(SURFACE)
-            .inner_margin(Margin::symmetric(S3 as i8, S1 as i8));
-        Panel::bottom("hints")
+        let bar = Frame::new().inner_margin(Margin {
+            left: S3 as i8,
+            right: S3 as i8,
+            top: 0,
+            bottom: S1 as i8,
+        });
+        Panel::bottom("dock")
             .frame(bar)
             .resizable(false)
             .show_separator_line(false)
-            .show(ui, |ui| ui.small(ui::hint_text(&hints)));
-        // Top 40: the Ally's Gaming Mode overlay covers the first pixels.
+            .show(ui, |ui| self.dock(ui, &hints));
+        // Top 32: the Ally's Gaming Mode overlay covers the first pixels.
         let margin = Margin {
             left: S3 as i8,
             right: S3 as i8,
-            top: 40,
-            bottom: S2 as i8,
+            top: 32,
+            bottom: S1 as i8,
         };
         let panel = Frame::central_panel(ui.style()).inner_margin(margin);
         CentralPanel::default()
@@ -559,10 +603,38 @@ impl eframe::App for App {
     }
 }
 
+/// The keys of one legend entry: `[A]` style names become pad glyphs in the button's colour,
+/// anything else (arrows, `L1/R1`) stays text.
+fn legend_keys(ui: &mut Ui, keys: &str) {
+    for k in keys.split('/') {
+        match k.strip_prefix('[').and_then(|k| k.strip_suffix(']')) {
+            Some(name) => {
+                let color = match name {
+                    "A" => ui::PAD_A,
+                    "B" => ui::PAD_B,
+                    "Y" => ui::PAD_Y,
+                    _ => ui::TEXT2,
+                };
+                let w = if name.len() > 1 {
+                    14.0 + 8.0 * name.len() as f32
+                } else {
+                    20.0
+                };
+                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::hover());
+                crate::theme::glyph(ui.painter(), r.center(), name, color, 20.0);
+            }
+            None => drop(ui.label(RichText::new(k).color(ui::TEXT2))),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::hint_text;
+    fn hint_text(h: &[Hint]) -> String {
+        let parts: Vec<String> = h.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        parts.join("    ")
+    }
 
     #[test]
     fn the_hint_bar_lists_the_controls_of_each_screen() {
@@ -571,10 +643,11 @@ mod tests {
         assert_eq!(hints(&app), "[A] Select    [B] Quit");
         let (dir, t, state) = (PathBuf::new(), Target::fl27(), Default::default());
         app.ws = Some(Workspace { dir, t, state });
-        let tabs = "    L1/R1 Tabs";
+        // The dock shows L1/R1 on the tab bar, so the legend no longer lists them.
+        let tabs = "";
         assert_eq!(
             hints(&app),
-            format!("[A]/[X] Toggle    [Y] Move    [B] Quit{tabs}")
+            "[A] Switch    [Y] Move    [X] Filter    [B] Quit"
         );
         app.mods.moving = true;
         assert_eq!(hints(&app), format!("⏶⏷ Carry    [A]/[B]/[Y] Drop{tabs}"));

@@ -19,15 +19,45 @@ pub const TITLE: f32 = 26.0;
 pub const BODY: f32 = 20.0;
 pub const HINT: f32 = 16.0;
 
-pub const BACKGROUND: Color32 = Color32::from_rgb(16, 18, 22);
-pub const SURFACE: Color32 = Color32::from_rgb(33, 37, 45);
-pub const ACCENT: Color32 = Color32::from_rgb(90, 180, 255);
-pub const WARNING: Color32 = Color32::from_rgb(255, 196, 64);
-pub const MUTED: Color32 = Color32::from_rgb(150, 158, 172);
+// Matchday palette (design/mocks/c4-combo, OKLCH converted to sRGB).
+pub const BACKGROUND: Color32 = Color32::from_rgb(4, 13, 28);
+/// Navy glass over the photograph: panels, cards, the dock.
+pub const SURFACE: Color32 = Color32::from_rgba_unmultiplied_const(11, 26, 49, 209);
+pub const PANEL_HI: Color32 = Color32::from_rgba_unmultiplied_const(19, 43, 77, 230);
+/// The darker plate of strips and the score bug.
+pub const PLATE: Color32 = Color32::from_rgba_unmultiplied_const(3, 9, 21, 230);
+/// The primary fill (white pill) and the text on it.
+pub const ACCENT: Color32 = Color32::from_rgb(240, 246, 252);
+pub const ACCENT_INK: Color32 = Color32::from_rgb(7, 44, 115);
+pub const WARNING: Color32 = Color32::from_rgb(245, 174, 57);
+pub const MUTED: Color32 = Color32::from_rgb(149, 167, 186);
 /// Body text (near white).
-pub const TEXT: Color32 = Color32::from_rgb(236, 239, 244);
+pub const TEXT: Color32 = Color32::from_rgb(240, 246, 252);
+pub const TEXT2: Color32 = Color32::from_rgb(197, 211, 225);
+/// The focus ring and pending changes (lime).
+pub const FOCUS_COLOR: Color32 = Color32::from_rgb(179, 238, 85);
+pub const ON: Color32 = Color32::from_rgb(75, 201, 87);
+pub const OFF: Color32 = Color32::from_rgb(255, 100, 95);
+pub const SLATE: Color32 = Color32::from_rgba_unmultiplied_const(15, 45, 31, 235);
+pub const CHALK: Color32 = Color32::from_rgba_unmultiplied_const(234, 241, 228, 51);
+pub const SCRIM: Color32 = Color32::from_rgba_unmultiplied_const(1, 6, 17, 158);
+pub const SCRIM2: Color32 = Color32::from_rgba_unmultiplied_const(0, 3, 12, 235);
+pub const PAD_A: Color32 = Color32::from_rgb(84, 191, 92);
+pub const PAD_B: Color32 = Color32::from_rgb(237, 74, 73);
+pub const PAD_Y: Color32 = Color32::from_rgb(243, 197, 48);
 
-pub const RADIUS: u8 = 8;
+/// The colour of a mod kind, by the label [`crate::app::Cache::meta`] starts with.
+pub fn kind_color(kind: &str) -> Color32 {
+    match kind {
+        "Livecpk" => Color32::from_rgb(75, 174, 237),
+        "Lua" => Color32::from_rgb(95, 211, 127),
+        "Stadium" => Color32::from_rgb(245, 174, 57),
+        "Download" => Color32::from_rgb(246, 109, 103),
+        _ => Color32::from_rgb(174, 185, 196),
+    }
+}
+
+pub const RADIUS: u8 = 10;
 /// The focus ring: the only focus indicator.
 pub const FOCUS: f32 = 3.0;
 /// Height reserved below a screen's scrolled body for its action bar.
@@ -44,10 +74,13 @@ pub const Y: &str = "[Y]";
 /// Installs the tokens as the egui style. Hover and press look like rest: on a handheld the
 /// focus ring is the only state a widget shows.
 pub fn install(ctx: &Context) {
+    crate::theme::fonts(ctx);
     ctx.global_style_mut(|s| {
         let mut v = Visuals::dark();
-        (v.panel_fill, v.weak_text_color) = (BACKGROUND, Some(MUTED));
-        (v.selection.bg_fill, v.selection.stroke) = (SURFACE, Stroke::new(1.0, ACCENT));
+        // Panels are clear: the backdrop photograph shows through (theme::Backdrop).
+        (v.panel_fill, v.weak_text_color) = (Color32::TRANSPARENT, Some(MUTED));
+        v.window_fill = BACKGROUND;
+        (v.selection.bg_fill, v.selection.stroke) = (ACCENT, Stroke::new(1.0, ACCENT_INK));
         let w = &mut v.widgets;
         (
             w.noninteractive.fg_stroke.color,
@@ -125,7 +158,7 @@ impl Row<'_> {
 
     /// Draws the row; the response covers all of it and senses clicks.
     pub fn show(self, ui: &mut Ui, lead: impl FnOnce(&mut Ui)) -> Response {
-        let fill = [Color32::TRANSPARENT, ACCENT.gamma_multiply(0.3)][usize::from(self.hot)];
+        let fill = [Color32::TRANSPARENT, FOCUS_COLOR.gamma_multiply(0.25)][usize::from(self.hot)];
         let color = [TEXT, MUTED][usize::from(self.muted)];
         let frame = Frame::new().fill(fill).corner_radius(RADIUS);
         let frame = frame.inner_margin(Margin::symmetric(S2 as i8, S1 as i8));
@@ -156,21 +189,6 @@ impl Row<'_> {
         let r = self.show(ui, |_| {});
         nav.item(ui, &r)
     }
-}
-
-/// The ON/OFF pill of a mod (the row toggles it).
-pub fn toggle(ui: &mut Ui, on: bool) {
-    let (text, fill, color) = [
-        ("OFF", Color32::TRANSPARENT, MUTED),
-        ("ON", ACCENT, BACKGROUND),
-    ][usize::from(on)];
-    let frame = Frame::new()
-        .fill(fill)
-        .stroke(Stroke::new(2.0, [MUTED, ACCENT][usize::from(on)]));
-    frame.corner_radius(RADIUS).show(ui, |ui| {
-        let text = RichText::new(text).size(HINT).strong().color(color);
-        ui.add_sized([52.0, 26.0], Label::new(text));
-    });
 }
 
 /// `label   ◀ value ▶` with `*` while the value is pending; +1 on A, Right or a tap, -1 on
@@ -251,9 +269,14 @@ fn button(
     size: eframe::egui::Vec2,
     primary: bool,
 ) -> bool {
-    let (fill, color) = [(SURFACE, TEXT), (ACCENT, BACKGROUND)][usize::from(primary)];
-    let b = Button::new(RichText::new(label).strong().color(color)).fill(fill);
-    let r = ui.add(b.corner_radius(RADIUS).min_size(size));
+    let (fill, color) = [(SURFACE, TEXT), (ACCENT, ACCENT_INK)][usize::from(primary)];
+    let text = RichText::new(label)
+        .font(crate::theme::display(BODY))
+        .color(color);
+    let b = Button::new(text)
+        .fill(fill)
+        .stroke(Stroke::new(1.0, [CHALK, ACCENT][usize::from(primary)]));
+    let r = ui.add(b.corner_radius(size.y as u8 / 2).min_size(size));
     nav.item(ui, &r)
 }
 
@@ -289,23 +312,3 @@ pub fn badge(ui: &mut Ui, text: &str) {
 
 /// One control in the hint bar: the button and what it does here.
 pub type Hint = (&'static str, &'static str);
-
-/// The text of the hint bar.
-pub fn hint_text(hints: &[Hint]) -> String {
-    let parts: Vec<String> = hints.iter().map(|(k, v)| format!("{k} {v}")).collect();
-    parts.join("    ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hint_text_pairs_buttons_with_actions() {
-        assert_eq!(
-            hint_text(&[(A, "Toggle"), ("L1/R1", "Tabs")]),
-            "[A] Toggle    L1/R1 Tabs"
-        );
-        assert_eq!(hint_text(&[]), "");
-    }
-}

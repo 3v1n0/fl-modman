@@ -8,7 +8,7 @@ use eframe::egui::{RichText, Ui};
 
 use crate::input::Action;
 use crate::nav::Nav;
-use crate::ui::{self, ACCENT, BACKGROUND, Row, TITLE};
+use crate::ui::{self, ACCENT, Row, TITLE};
 
 /// A fixed-width decimal number edited digit by digit: A enters edit mode, Left/Right pick a
 /// digit, Up/Down change it, A or B leave.
@@ -73,7 +73,7 @@ impl NumPicker {
                     }
                     let mut text = RichText::new(self.digits[i].to_string()).size(TITLE);
                     if self.editing && i == self.cursor {
-                        text = text.color(BACKGROUND).background_color(ACCENT);
+                        text = text.color(ui::ACCENT_INK).background_color(ACCENT);
                     }
                     ui.label(text);
                     if ui.small_button(" - ").clicked() {
