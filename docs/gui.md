@@ -9,8 +9,8 @@ dismissable banner.
 
 ```sh
 cargo build --release -p fl-gui
-target/release/fl-modman-gui                 # fullscreen (Gaming Mode)
-target/release/fl-modman-gui --windowed      # desktop
+target/release/fl-modman-gui                 # fullscreen in Gaming Mode / Big Picture, else a maximized window
+target/release/fl-modman-gui --windowed      # force a window (--fullscreen forces fullscreen)
 target/release/fl-modman-gui -w <workspace>  # or FL_MODMAN=<workspace>
 FL_MODMAN_SCALE=1.4 target/release/fl-modman-gui   # pixels per point (default 1.6, 7" 1080p screen)
 ```
