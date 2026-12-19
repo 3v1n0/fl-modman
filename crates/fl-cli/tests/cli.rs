@@ -102,7 +102,7 @@ fn init_import_apply_history_settings() {
     ] {
         let (ok, out) = fl(&root, &[&["-w", ws][..], args].concat());
         assert!(
-            !ok && out.contains("Usage: fl-modman remove"),
+            !ok && out.replace(".exe", "").contains("Usage: fl-modman remove"),
             "{args:?}: {out}"
         );
     }
