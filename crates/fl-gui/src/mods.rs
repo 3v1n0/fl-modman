@@ -615,6 +615,30 @@ fn board(
         })
         .filter(|g| !g.is_empty())
         .collect();
+    // How many play now (switched on) and how many the game has (the last apply), so an empty
+    // or changed pitch never reads as lost mods.
+    let in_game = app.applied.as_ref().map_or(0, |a| a.1.len());
+    let small = theme::semi(13.0);
+    let g = p.layout_no_wrap(
+        format!("{} on the pitch", on.len()),
+        small.clone(),
+        ui::TEXT2,
+    );
+    p.galley(pitch.min + vec2(S1, 6.0), g, ui::TEXT2);
+    let g = p.layout_no_wrap(format!("{in_game} in the game"), small, ui::TEXT2);
+    p.galley(
+        pos2(pitch.right() - S1 - g.size().x, pitch.top() + 6.0),
+        g,
+        ui::TEXT2,
+    );
+    if on.is_empty() {
+        let g = p.layout_no_wrap("No mods on the pitch".into(), theme::display(18.0), MUTED);
+        p.galley(
+            pitch.center() - g.size() / 2.0 + vec2(0.0, -pitch.height() * 0.25),
+            g,
+            MUTED,
+        );
+    }
     let f = formation::fit(
         &groups.iter().map(Vec::len).collect::<Vec<_>>(),
         pitch.width() - S2,
