@@ -36,7 +36,7 @@ applies it, and can undo any apply. Made to be driven with a gamepad, from Steam
 
 ## One list, the lower mod wins
 
-<img src="media/my-mods.webp" width="100%" alt="My mods: the load order as coloured strips with the game base first, the pitch with each switched-on mod as a token by kind, a red arc where pre-match-screen-1st-attempt loses 13 files, the bench, and the pending changes beside Apply">
+<img src="media/my-mods.webp" width="100%" alt="My mods on Bazzite in Steam Gaming Mode: 23 mods as coloured strips with the game base first, 12 switched on as players on the pitch by kind, 11 on the bench, and Apply">
 
 **Every mod you add goes on one ordered list.** When two mods touch the same file, the lower one
 wins. The pitch beside the list shows every switched-on mod as a player and the switched-off ones
@@ -58,7 +58,7 @@ its type and adds it at the bottom of the list. Mods with odd layouts take a sma
 
 ## Every apply can be undone
 
-<img src="media/history.webp" width="100%" alt="History: generation 1 with the mods it applied and how long ago, and Go back to this">
+<img src="media/history.webp" width="100%" alt="History: generations 23, 22 and 21, each with the mods it applied and how long ago, and Go back to this">
 
 **Each Apply is a numbered generation.** Pick one and press **Go back to this** to return to it,
 files and mod list included. A game update or a file you changed by hand is detected as drift, and
@@ -66,14 +66,14 @@ fl-modman asks before it touches anything.
 
 ## Game settings
 
-<img src="media/settings.webp" width="100%" alt="Game settings: the Look card with the palette and the background; the game settings follow when the workspace has the game folder">
+<img src="media/settings.webp" width="100%" alt="Game settings: the Look card (palette and background), then the game display settings: resolution 1280x720, fullscreen on, HDR off">
 
 Resolution, fullscreen, HDR, frame rates and the rendering options, edited straight in the game's
 `settings.dat`, so you don't need the Windows settings tool under Proton. A backup is made first.
 
 ## Storage
 
-<img src="media/storage.webp" width="100%" alt="Storage: workspace totals and each mod with its size and how much it shares with the game">
+<img src="media/storage.webp" width="100%" alt="Storage: 15.0 GiB of mods, 7.6 GiB only in the workspace, 2.8 GiB that can be freed, and each mod with its size and the part it shares with the game">
 
 The **Storage** tab (and `fl-modman usage`) shows how much space each mod takes, how much of it is
 shared with the game, and what the workspace holds in total. **Free** lists the mods that are
