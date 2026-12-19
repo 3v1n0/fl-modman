@@ -468,6 +468,10 @@ impl App {
             h.retain(|k| k.0 != B);
             h.push((B, "Dismiss"));
         }
+        // The last frame drew an action column (a long list's buttons, on the right).
+        if self.nav.has_column() && !self.editing_digits() && !self.mods.moving {
+            h.push(("▶/[Start]", "Actions"));
+        }
         if self.ws.is_some() {
             h.push(("L1/R1", "Tabs"));
         }
@@ -585,6 +589,15 @@ mod tests {
         assert_eq!(hints(&app), format!("[A]/◀▶ Change    [B] Quit{tabs}"));
         app.tab = Tab::Storage;
         assert_eq!(hints(&app), format!("[A] Select    [B] Quit{tabs}"));
+        app.mods.moving = false;
+        app.nav.begin(Vec::new());
+        app.nav.column();
+        app.nav.register(false);
+        app.nav.end();
+        let column = "    ▶/[Start] Actions";
+        assert_eq!(hints(&app), format!("[A] Select    [B] Quit{column}{tabs}"));
+        app.nav.begin(Vec::new());
+        app.nav.end();
         app.banner = Some(("saved".into(), false));
         assert_eq!(hints(&app), format!("[A] Select    [B] Dismiss{tabs}"));
         app.ask("Quit?", String::new(), "Quit", Act::Quit);

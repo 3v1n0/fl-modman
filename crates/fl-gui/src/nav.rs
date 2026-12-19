@@ -1,6 +1,8 @@
 //! The focus layer shared by gamepad and keyboard. Every focusable widget registers in drawing
 //! order each frame; A activates the focused one, and the directions left over once the screen
-//! has drawn (a screen may take them first, e.g. in move mode) move the focus.
+//! has drawn (a screen may take them first, e.g. in move mode) move the focus. A screen with an
+//! action column ([`crate::ui::Split`]) registers it after its list: Right or Start jump from the
+//! list to the column's primary button, Left or Start jump back.
 
 use eframe::egui::{Align, Response, Stroke, StrokeKind, Ui};
 
@@ -16,6 +18,12 @@ pub struct Nav {
     last_focused: bool,
     /// The screen was just entered: [`Nav::autofocus`] may still move the focus.
     fresh: bool,
+    /// This frame's action column: the index of its first button.
+    column: Option<usize>,
+    /// The last frame drew an action column (for the hint bar).
+    had_column: bool,
+    /// The list item focused last, where Left from the column returns.
+    back_to: usize,
 }
 
 impl Nav {
@@ -36,6 +44,16 @@ impl Nav {
     pub fn reset(&mut self) {
         self.set_focus(0);
         self.fresh = true;
+    }
+
+    /// The items registered from now on form the action column (its last one the primary).
+    pub fn column(&mut self) {
+        self.column = Some(self.count);
+    }
+
+    /// The last frame drew an action column.
+    pub fn has_column(&self) -> bool {
+        self.had_column
     }
 
     /// Once per entered screen: focuses item `i` if nothing was registered before it.
@@ -84,19 +102,43 @@ impl Nav {
         activated
     }
 
-    /// Moves the focus with the directions nobody took; Left/Right step like Up/Down.
+    /// Moves the focus with the directions nobody took; Left/Right step like Up/Down, except
+    /// that with an action column Right (list) and Left (column) jump between the two, as
+    /// Column does both ways.
     pub fn end(&mut self) {
         self.scroll = false;
+        let column = self.column.take().filter(|c| *c < self.count);
+        self.had_column = column.is_some();
         for a in std::mem::take(&mut self.actions) {
-            match a {
-                Action::Up | Action::Left if self.focus > 0 => self.set_focus(self.focus - 1),
-                Action::Down | Action::Right if self.focus + 1 < self.count => {
-                    self.set_focus(self.focus + 1)
+            let in_column = column.is_some_and(|c| self.focus >= c);
+            if !in_column {
+                self.back_to = self.focus;
+            }
+            match (a, column) {
+                (Action::Right | Action::Column, Some(_)) if !in_column => {
+                    self.set_focus(self.count - 1)
                 }
-                _ => {}
+                (Action::Left | Action::Column, Some(c)) if in_column && c > 0 => {
+                    self.set_focus(if self.back_to < c {
+                        self.back_to
+                    } else {
+                        c - 1
+                    });
+                }
+                _ => self.step(a),
             }
         }
         self.focus = self.focus.min(self.count.saturating_sub(1));
+    }
+
+    fn step(&mut self, a: Action) {
+        match a {
+            Action::Up | Action::Left if self.focus > 0 => self.set_focus(self.focus - 1),
+            Action::Down | Action::Right if self.focus + 1 < self.count => {
+                self.set_focus(self.focus + 1)
+            }
+            _ => {}
+        }
     }
 }
 
@@ -171,5 +213,45 @@ mod tests {
         nav.register(false);
         nav.autofocus(1);
         assert_eq!(nav.focus, 0);
+    }
+
+    /// A frame of `list` rows and a `buttons`-button action column.
+    fn split(nav: &mut Nav, actions: Vec<Action>, list: usize, buttons: usize) {
+        nav.begin(actions);
+        (0..list).for_each(|_| {
+            nav.register(false);
+        });
+        nav.column();
+        (0..buttons).for_each(|_| {
+            nav.register(false);
+        });
+        nav.end();
+    }
+
+    #[test]
+    fn right_and_column_jump_to_the_primary_button_and_back() {
+        let mut nav = Nav::default();
+        nav.reset();
+        split(&mut nav, vec![Down, Down, Right], 10, 2);
+        assert_eq!(nav.focus, 11);
+        assert!(nav.has_column());
+        split(&mut nav, vec![Up], 10, 2);
+        assert_eq!(nav.focus, 10);
+        split(&mut nav, vec![Left], 10, 2);
+        assert_eq!(nav.focus, 2);
+        split(&mut nav, vec![Column], 10, 2);
+        assert_eq!(nav.focus, 11);
+        split(&mut nav, vec![Column], 10, 2);
+        assert_eq!(nav.focus, 2);
+        // Down off the list enters the column; Left then returns to the last row.
+        nav.reset();
+        split(&mut nav, vec![Down; 10], 10, 2);
+        assert_eq!(nav.focus, 10);
+        split(&mut nav, vec![Left], 10, 2);
+        assert_eq!(nav.focus, 9);
+        // Without a column, Right steps and Column does nothing.
+        frame(&mut nav, vec![Right, Column], 12);
+        assert_eq!(nav.focus, 10);
+        assert!(!nav.has_column());
     }
 }

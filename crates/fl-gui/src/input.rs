@@ -20,6 +20,8 @@ pub enum Action {
     Toggle,
     /// Y: move mode in the mod list.
     Move,
+    /// Start: jump between the list and the action column.
+    Column,
     PrevTab,
     NextTab,
 }
@@ -73,13 +75,15 @@ pub fn button_action(b: Button) -> Option<Action> {
         Button::East => Back,
         Button::West => Toggle,
         Button::North => Move,
+        Button::Start => Column,
         Button::LeftTrigger => PrevTab,
         Button::RightTrigger => NextTab,
         _ => return None,
     })
 }
 
-/// Desktop keys: arrows, Enter (A), Escape/Backspace (B), Space (X), M (Y), Q/E or PageUp/Down.
+/// Desktop keys: arrows, Enter (A), Escape/Backspace (B), Space (X), M (Y), S (Start), Q/E or
+/// PageUp/Down. Not Tab: egui moves its own widget focus with it.
 pub fn key_action(k: Key) -> Option<Action> {
     Some(match k {
         Key::ArrowUp => Up,
@@ -90,6 +94,7 @@ pub fn key_action(k: Key) -> Option<Action> {
         Key::Escape | Key::Backspace => Back,
         Key::Space => Toggle,
         Key::M => Move,
+        Key::S => Column,
         Key::Q | Key::PageUp => PrevTab,
         Key::E | Key::PageDown => NextTab,
         _ => return None,
@@ -179,6 +184,7 @@ mod tests {
         assert_eq!(button_action(Button::East), Some(Back));
         assert_eq!(button_action(Button::North), Some(Move));
         assert_eq!(button_action(Button::RightTrigger), Some(NextTab));
-        assert_eq!(button_action(Button::Start), None);
+        assert_eq!(button_action(Button::Start), key_action(Key::S));
+        assert_eq!(button_action(Button::Select), None);
     }
 }

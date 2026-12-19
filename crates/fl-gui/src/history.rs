@@ -6,6 +6,8 @@ use fl_core::workspace::{Generation, Status};
 use crate::app::{Act, App};
 use crate::ui::{self, Row};
 
+const GO_BACK: &str = "Go back to this";
+
 #[derive(Default)]
 pub struct History {
     /// Generation number, generation, age of its file in seconds.
@@ -55,7 +57,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     };
     let h = &mut app.history;
     let mut back = None;
-    ui::body(ui, |ui| {
+    let split = ui::Split::new(ui, &[GO_BACK]);
+    split.body(ui, |ui| {
         ui::card(ui, "Generations: each Apply is one", |ui| {
             for (n, g, age) in &h.gens {
                 let status = match g.status {
@@ -86,7 +89,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     });
     let sel = h.sel.and_then(|s| h.gens.iter().find(|g| g.0 == s));
     if let Some((n, g, _)) = sel
-        && ui::actions(ui, &mut app.nav, &["Go back to this"]).is_some()
+        && split.actions(ui, &mut app.nav, &[GO_BACK]).is_some()
     {
         back = Some((*n, mods_line(g)));
     }

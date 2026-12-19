@@ -146,7 +146,10 @@ impl Browser {
             nav.reset();
         }
         let mut open = None;
-        ui::body(ui, |ui| {
+        let labels = ["Cancel", "Up one folder", use_label];
+        let labels = &labels[usize::from(!cancel)..];
+        let split = ui::Split::new(ui, labels);
+        split.body(ui, |ui| {
             ui::card(ui, &self.dir.display().to_string(), |ui| {
                 for (i, (name, dir)) in self.entries.iter().enumerate() {
                     let text = if *dir {
@@ -163,9 +166,10 @@ impl Browser {
                 }
             })
         });
-        let labels = ["Cancel", "Up one folder", use_label];
-        let labels = &labels[usize::from(!cancel)..];
-        match ui::actions(ui, nav, labels).map(|i| i + usize::from(!cancel)) {
+        match split
+            .actions(ui, nav, labels)
+            .map(|i| i + usize::from(!cancel))
+        {
             Some(0) => return Some(None),
             Some(1) if self.up() => nav.reset(),
             Some(1) => {}

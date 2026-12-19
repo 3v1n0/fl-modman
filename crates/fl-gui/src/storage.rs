@@ -63,7 +63,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         ui.weak(msg);
         return;
     };
-    ui::body(ui, |ui| {
+    let size = u.reclaimable();
+    let label = format!("Free {}", human_size(size));
+    let split = ui::Split::new(ui, &[&label]);
+    split.body(ui, |ui| {
         if !u.same_fs {
             ui::badge(
                 ui,
@@ -117,12 +120,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
         });
     });
-    let size = u.reclaimable();
     if size == 0 {
         return;
     }
-    let label = format!("Free {}", human_size(size));
-    if ui::actions(ui, &mut app.nav, &[&label]).is_some() {
+    if split.actions(ui, &mut app.nav, &[&label]).is_some() {
         let ids = u.reclaimable_ids();
         let size_of = |id: &String| {
             let m = u.mods.iter().find(|m| &m.id == id).map(|m| m.bytes);

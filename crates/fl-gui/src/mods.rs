@@ -12,6 +12,8 @@ use crate::app::{Act, App, done};
 use crate::input::Action;
 use crate::ui::{self, Row, WARNING};
 
+const APPLY: &str = "Apply changes";
+
 #[derive(Default)]
 pub struct Mods {
     pub moving: bool,
@@ -84,7 +86,9 @@ fn drift(app: &mut App, ui: &mut Ui, files: &[String]) {
     let title = format!("{} file(s) changed outside fl-modman", files.len());
     ui.heading(RichText::new(title).color(WARNING));
     let back = app.nav.take(Action::Back);
-    ui::body(ui, |ui| {
+    let labels = ["Close", "Restore", "Accept as new base"];
+    let split = ui::Split::new(ui, &labels);
+    split.body(ui, |ui| {
         ui.label(
             "A game update or a hand edit changed them. Accept them as the new base (the next \
              Apply re-applies your mods), or restore what fl-modman placed.",
@@ -93,8 +97,7 @@ fn drift(app: &mut App, ui: &mut Ui, files: &[String]) {
             files.iter().take(200).for_each(|f| drop(ui.weak(f)));
         });
     });
-    let labels = ["Close", "Restore", "Accept as new base"];
-    let pressed = ui::actions(ui, &mut app.nav, &labels);
+    let pressed = split.actions(ui, &mut app.nav, &labels);
     if back || pressed.is_some() {
         app.drift = None;
     }
@@ -140,7 +143,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let (mut toggle, mut drop_on) = (None, None);
     let cache = app.cache.clone();
     let installed = cache.as_ref().map(|c| c.installed()).unwrap_or_default();
-    ui::body(ui, |ui| {
+    let split = ui::Split::new(ui, &[APPLY]);
+    split.body(ui, |ui| {
         ui::card(ui, "Load order: the lower mod wins", |ui| {
             for (i, id) in list.iter().enumerate() {
                 let badges = badges(id, &app.conflicts);
@@ -195,7 +199,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         });
     });
     app.mods.moving = moving;
-    let apply = ui::actions(ui, &mut app.nav, &["Apply changes"]).is_some();
+    let apply = split.actions(ui, &mut app.nav, &[APPLY]).is_some();
     let Some(ws) = &mut app.ws else {
         return;
     };

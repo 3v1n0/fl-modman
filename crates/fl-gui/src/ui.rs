@@ -3,8 +3,8 @@
 //! driven by a gamepad; the hint bar lists the real controls, so no screen explains them.
 
 use eframe::egui::{
-    Align, Button, Color32, Context, FontId, Frame, Label, Layout, Margin, Response, RichText,
-    ScrollArea, Sense, Stroke, TextStyle, Ui, Visuals, vec2,
+    Align, Button, Color32, Context, FontId, Frame, Label, Layout, Margin, Rect, Response,
+    RichText, ScrollArea, Sense, Stroke, TextStyle, Ui, UiBuilder, Visuals, pos2, vec2,
 };
 
 use crate::input::Action;
@@ -32,6 +32,9 @@ pub const RADIUS: u8 = 8;
 pub const FOCUS: f32 = 3.0;
 /// Height reserved below a screen's scrolled body for its action bar.
 const BAR: f32 = 48.0 + S2;
+/// Minimum width of the action column (and of an action button).
+const COLUMN: f32 = 240.0;
+const BUTTON: f32 = 48.0;
 
 /// Button names for the hint bar: the bundled fonts have no circled letters (Ⓐ), so text.
 pub const A: &str = "[A]";
@@ -181,9 +184,82 @@ pub fn stepper(ui: &mut Ui, nav: &mut Nav, label: &str, value: &str, pending: bo
     -i8::from(nav.on_focused(Action::Left))
 }
 
+/// A screen's long list on the left, scrolled on its own, and its action column on the right,
+/// which stays in view however far the list scrolls. The list registers first (its rows keep
+/// the indexes from 0), then the buttons; see [`Nav::end`] for the jumps between the two.
+pub struct Split {
+    list: Rect,
+    column: Rect,
+}
+
+impl Split {
+    /// Splits the space left below the heading; the column is as wide as its widest label.
+    pub fn new(ui: &Ui, labels: &[&str]) -> Self {
+        let all = ui.available_rect_before_wrap();
+        let width = labels
+            .iter()
+            .map(|l| button_width(ui, l))
+            .fold(COLUMN, f32::max);
+        let left = (all.max.x - width - S3).max(all.min.x);
+        Split {
+            list: Rect::from_min_max(all.min, pos2(left, all.max.y)),
+            column: Rect::from_min_max(pos2(all.max.x - width, all.min.y), all.max),
+        }
+    }
+
+    /// The list, filling the height left.
+    pub fn body<R>(&self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+        let mut child = ui.new_child(UiBuilder::new().id_salt("list").max_rect(self.list));
+        let area = ScrollArea::vertical()
+            .max_height(self.list.height())
+            .auto_shrink([false; 2]);
+        let r = area.show(&mut child, |ui| {
+            ui.set_min_width(ui.available_width() - S1);
+            add(ui)
+        });
+        ui.advance_cursor_after_rect(self.list.union(self.column));
+        r.inner
+    }
+
+    /// The action column: full-width buttons from the top, the last the primary (accent-filled).
+    /// The index of the one pressed.
+    pub fn actions(&self, ui: &mut Ui, nav: &mut Nav, labels: &[&str]) -> Option<usize> {
+        let mut child = ui.new_child(UiBuilder::new().id_salt("actions").max_rect(self.column));
+        nav.autofocus(nav.next_index() + labels.len() - 1);
+        nav.column();
+        let size = vec2(self.column.width(), BUTTON);
+        let hits = labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| button(&mut child, nav, l, size, i + 1 == labels.len()));
+        hits.collect::<Vec<_>>().iter().position(|h| *h)
+    }
+}
+
+/// The width a large button needs for `label`.
+fn button_width(ui: &Ui, label: &str) -> f32 {
+    let font = TextStyle::Button.resolve(ui.style());
+    let g = ui.painter().layout_no_wrap(label.into(), font, TEXT);
+    (g.size().x + 2.0 * S2).max(180.0)
+}
+
+/// A large focusable button, accent-filled when `primary`; true when activated.
+fn button(
+    ui: &mut Ui,
+    nav: &mut Nav,
+    label: &str,
+    size: eframe::egui::Vec2,
+    primary: bool,
+) -> bool {
+    let (fill, color) = [(SURFACE, TEXT), (ACCENT, BACKGROUND)][usize::from(primary)];
+    let b = Button::new(RichText::new(label).strong().color(color)).fill(fill);
+    let r = ui.add(b.corner_radius(RADIUS).min_size(size));
+    nav.item(ui, &r)
+}
+
 /// The action bar, right-aligned, of large buttons; the last is the screen's primary action
 /// (accent-filled; it takes the focus on a screen that opens with nothing else to focus). The
-/// index of the one pressed.
+/// index of the one pressed. Screens with a long list use [`Split`] instead.
 pub fn actions(ui: &mut Ui, nav: &mut Nav, labels: &[&str]) -> Option<usize> {
     actions_focus(ui, nav, labels, labels.len() - 1)
 }
@@ -191,24 +267,16 @@ pub fn actions(ui: &mut Ui, nav: &mut Nav, labels: &[&str]) -> Option<usize> {
 /// [`actions`], with the button `focus` taking the focus on open (a destructive confirm
 /// focuses Cancel).
 pub fn actions_focus(ui: &mut Ui, nav: &mut Nav, labels: &[&str], focus: usize) -> Option<usize> {
-    let font = TextStyle::Button.resolve(ui.style());
-    let width = |l: &&str| {
-        let g = ui
-            .painter()
-            .layout_no_wrap(l.to_string(), font.clone(), TEXT);
-        (g.size().x + 2.0 * S2).max(180.0) + S1
-    };
+    let width = |l: &&str| button_width(ui, l) + S1;
     let (total, last) = (labels.iter().map(width).sum::<f32>(), labels.len() - 1);
     nav.autofocus(nav.next_index() + focus);
     ui.add_space(S1);
     let row = ui.horizontal(|ui| {
         ui.add_space((ui.available_width() - total).max(0.0));
-        let hits = labels.iter().enumerate().map(|(i, l)| {
-            let (fill, color) = [(SURFACE, TEXT), (ACCENT, BACKGROUND)][usize::from(i == last)];
-            let b = Button::new(RichText::new(*l).strong().color(color)).fill(fill);
-            let r = ui.add(b.corner_radius(RADIUS).min_size(vec2(180.0, 48.0)));
-            nav.item(ui, &r)
-        });
+        let hits = labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| button(ui, nav, l, vec2(180.0, BUTTON), i == last));
         hits.collect::<Vec<_>>().iter().position(|h| *h)
     });
     row.inner

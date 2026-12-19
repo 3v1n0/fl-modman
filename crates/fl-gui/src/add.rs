@@ -75,7 +75,9 @@ fn start(app: &mut App, team: Option<String>) {
 fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
     ui.heading(format!("Imported {}", m.id));
     let conflicts: Vec<String> = m.conflicts.iter().map(ToString::to_string).collect();
-    ui::body(ui, |ui| {
+    let labels = ["Discard", "Keep"];
+    let split = ui::Split::new(ui, &labels);
+    split.body(ui, |ui| {
         ui::card(ui, "Preview", |ui| {
             let (n, kind) = (m.files.len().to_string(), format!("{:?}", m.kind));
             for (k, v) in [("Type", &kind), ("Root", &m.root), ("Files", &n)] {
@@ -89,7 +91,7 @@ fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
             m.files.iter().take(100).for_each(|f| drop(ui.weak(f)));
         });
     });
-    let pressed = ui::actions(ui, &mut app.nav, &["Discard", "Keep"]);
+    let pressed = split.actions(ui, &mut app.nav, &labels);
     pressed.map(|i| i == 1)
 }
 

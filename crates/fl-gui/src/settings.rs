@@ -224,7 +224,9 @@ fn doctor(ui: &mut Ui, found: Option<&PathBuf>) {
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let s = &mut app.settings;
-    ui::body(ui, |ui| {
+    // Sized for a two-digit count, so the column keeps its width while the count changes.
+    let split = ui::Split::new(ui, &["Revert", "Save (00 change(s))"]);
+    split.body(ui, |ui| {
         if s.rows.is_empty() {
             ui.weak("No settings.dat: the workspace has no Wine prefix, or the game never ran.");
         }
@@ -269,7 +271,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let n = changes(s).len();
     let (save, mut pressed) = (format!("Save ({n} change(s))"), None);
     if !s.rows.is_empty() {
-        pressed = ui::actions(ui, &mut app.nav, &["Revert", &save]);
+        pressed = split.actions(ui, &mut app.nav, &["Revert", &save]);
     }
     if pressed == Some(0) {
         load(app);

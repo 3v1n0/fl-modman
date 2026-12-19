@@ -28,6 +28,7 @@ one; otherwise it shows **Pick game**.
 | B | Escape / Backspace | back, cancel, dismiss the banner, up one folder |
 | X | Space | toggle the focused mod |
 | Y | M | move mode: Up/Down carry the mod, A/B/Y drop it |
+| Start | S | jump between a long list and its action column (Right from a list row and Left from a button also jump, unless the row uses Left/Right itself, e.g. a stepper) |
 | L1 / R1 | Q / E, PageUp / PageDown | previous / next tab |
 
 Mouse and touch use the widgets directly; drag a mod by its ☰ handle to reorder. The hint bar at the
@@ -49,10 +50,15 @@ Handheld-first: a 7" 1080p screen at arm's length, dark theme. Screens use only 
 Components: **Card** (titled box), **Row** (label left, meta right, ⚠ badge lines, optional lead such as the
 toggle; `hot` = accent tint for the mod being moved / the picked generation), **Toggle** (ON/OFF pill),
 **Stepper** (`◀ value ▶`, `*` while pending), **Button** via the action bar (`actions`: right-aligned, the last
-label is the primary, accent-filled; on a screen that opens with only buttons it takes the focus), **Badge**
-(⚠ warning line), **HintBar** (fixed bottom panel). Layout: one primary action per screen, bottom-right above
-the hint bar; scrolled content in `body` (focusing the first item scrolls it to the top, so a summary above the
-first row stays reachable); no text explaining controls; long lists collapsed (the "Already
+label is the primary, accent-filled; on a screen that opens with only buttons it takes the focus), **Split**
+(a long list scrolled on its own on the left and a fixed action column on the right, buttons stacked from the
+top, the last the primary; used by My mods, drift, Add mod's preview and folder browser, History, Settings and
+Storage, so the buttons stay in view however long the list), **Badge** (⚠ warning line), **HintBar** (fixed
+bottom panel; `▶/[Start] Actions` when the screen has an action column). Layout: one primary action per
+screen, bottom-right above the hint bar on short screens (confirm, interrupted apply, team id, Pick game) and
+in the action column on list screens; the list registers before the column, so Down past the last row also
+reaches it; scrolled content in `body` / `Split::body` (focusing the first item scrolls it to the top, so a
+summary above the first row stays reachable); no text explaining controls; long lists collapsed (the "Already
 installed (base)" card opens with A, one row per item).
 
 ## Screens
