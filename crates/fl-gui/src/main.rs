@@ -1,6 +1,9 @@
 //! `fl-modman-gui`: the gamepad-first egui front end (grilling Q3, Q16). It calls fl-core
 //! directly; long operations run on background threads.
 
+// No console window behind the GUI on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod add;
 mod app;
 mod history;

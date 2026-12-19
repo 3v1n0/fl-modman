@@ -1,6 +1,8 @@
 //! Removing is refused while the game runs. Its own test binary: a fake running FL_2027.exe
 //! would make every apply in a shared binary fail.
 
+#![cfg(unix)]
+
 mod common;
 
 use std::os::unix::process::CommandExt;

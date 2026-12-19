@@ -262,7 +262,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let _ = graphics::set(work, k, &v); // a raw unknown value is not settable: kept
             s.render = render_rows(&s.gfx);
         }
-        doctor(ui, s.doctor.as_ref().and_then(Option::as_ref));
+        if cfg!(not(windows)) {
+            doctor(ui, s.doctor.as_ref().and_then(Option::as_ref));
+        }
     });
     let n = changes(s).len();
     let (save, mut pressed) = (format!("Save ({n} change(s))"), None);

@@ -1,6 +1,8 @@
-//! Game discovery (grilling Q10): a bounded scan of the usual Linux places (~/Games for
-//! Lutris/Heroic/umu, Steam libraries and their compatdata prefixes) for the game exe and for
-//! Wine prefixes holding `SPGAME/Football Life`. The user always picks.
+//! Game discovery (grilling Q10): a bounded scan of the usual places (~/Games for
+//! Lutris/Heroic/umu, Steam libraries and their compatdata prefixes; on Windows also `C:\Games`,
+//! `D:\Games` and the Desktop) for the game exe and for Wine prefixes holding
+//! `SPGAME/Football Life`. On Windows the user profile stands in for the prefix. The user always
+//! picks.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,6 +49,8 @@ pub fn detect(home: &Path, exe: &str) -> Found {
         ".local/share/Steam",
         ".steam/steam",
         ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+        #[cfg(windows)]
+        r"C:\Program Files (x86)\Steam",
     ];
     let mut libs: Vec<PathBuf> = steam
         .iter()
@@ -69,6 +73,16 @@ pub fn detect(home: &Path, exe: &str) -> Found {
     libs.dedup();
     let mut found = Found::default();
     walk(&home.join("Games"), exe, 7, &mut found);
+    #[cfg(windows)]
+    {
+        for d in [r"C:\Games", r"D:\Games"] {
+            walk(Path::new(d), exe, 4, &mut found);
+        }
+        walk(&home.join("Desktop"), exe, 3, &mut found);
+        if fl_docs(home).is_some() {
+            found.prefixes.push(home.into());
+        }
+    }
     for l in &libs {
         walk(&l.join("common"), exe, 2, &mut found);
         walk(&l.join("compatdata"), exe, 7, &mut found);

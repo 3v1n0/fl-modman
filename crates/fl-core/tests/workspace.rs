@@ -3,7 +3,6 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 
 use common::*;
 use fl_core::import::{Options, import};
@@ -72,8 +71,10 @@ fn apply_disable_all_and_rollback_round_trip() {
     assert_eq!(apply(&mut ws).unwrap(), Some(4), "nothing drifted");
 }
 
+#[cfg(unix)] // inode check; the Windows hardlink path is checked on a device
 #[test]
 fn heavy_assets_are_hardlinked_and_text_is_copied() {
+    use std::os::unix::fs::MetadataExt;
     let (game, mut ws) = setup("ws-links");
     let lua = fresh("ws-links-lua");
     write_files(
@@ -107,6 +108,7 @@ fn heavy_assets_are_hardlinked_and_text_is_copied() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_running_game_is_its_process_name_not_a_mention() {
     use std::os::unix::process::CommandExt;

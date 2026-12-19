@@ -170,9 +170,10 @@ pub struct Confirm {
     back_focus: usize,
 }
 
-/// `$HOME`, where detection and the folder browsers start.
+/// The home folder (`$HOME`, or the user profile on Windows), where detection and the folder
+/// browsers start.
 pub fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+    std::env::home_dir().unwrap_or_default()
 }
 
 #[derive(Default)]

@@ -156,9 +156,9 @@ impl Workspace {
         let applied: BTreeSet<String> = last.into_iter().collect();
         let lstat = |p: &Path| fs::symlink_metadata(p).map_err(io(p));
         let mut u = Usage::default();
-        let ws_dev = file_id(&lstat(&self.dir)?).0;
+        let ws_dev = file_id(&self.dir, &lstat(&self.dir)?).0;
         u.same_fs = match lstat(&self.state.game) {
-            Ok(g) => same_filesystem(ws_dev, file_id(&g).0),
+            Ok(g) => same_filesystem(ws_dev, file_id(&self.state.game, &g).0),
             Err(_) => {
                 let game = self.state.game.display();
                 u.notes
@@ -190,9 +190,9 @@ impl Workspace {
             // Package-relative path -> (file id, size).
             let mut payload = BTreeMap::new();
             if is_dir {
-                let mut visit = |rel: &str, _: &Path, meta: &fs::Metadata| {
+                let mut visit = |rel: &str, p: &Path, meta: &fs::Metadata| {
                     (m.files, m.bytes) = (m.files + 1, m.bytes + meta.len());
-                    payload.insert(rel.to_string(), (file_id(meta), meta.len()));
+                    payload.insert(rel.to_string(), (file_id(p, meta), meta.len()));
                     Ok(())
                 };
                 walk_files(&dir, "", &mut visit, &mut Vec::new())?;
@@ -205,8 +205,11 @@ impl Workspace {
                             let Some((fid, _)) = payload.get(&put.source) else {
                                 continue;
                             };
-                            let placed = fs::symlink_metadata(self.state.game.join(path));
-                            if placed.is_ok_and(|p| file_id(&p) == *fid) {
+                            let placed_path = self.state.game.join(path);
+                            let placed = fs::symlink_metadata(&placed_path);
+                            if *fid != (0, 0)
+                                && placed.is_ok_and(|p| file_id(&placed_path, &p) == *fid)
+                            {
                                 shared.insert(&put.source);
                             }
                         }

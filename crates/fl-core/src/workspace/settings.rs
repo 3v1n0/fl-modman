@@ -10,13 +10,25 @@ pub use crate::codec::settings_dat::{check, get, set};
 use crate::codec::{graphics, settings_dat};
 use crate::error::{Result, input, io};
 
-/// `{prefix}/drive_c/users/*/Documents/SPGAME/Football Life`, if one exists.
+/// `{prefix}/drive_c/users/*/Documents/SPGAME/Football Life`, or on Windows
+/// `{profile}/Documents/SPGAME/Football Life`, if one exists.
 pub fn fl_docs(prefix: &Path) -> Option<PathBuf> {
-    let users = fs::read_dir(prefix.join("drive_c/users")).ok()?;
+    let users = fs::read_dir(prefix.join("drive_c/users"))
+        .into_iter()
+        .flatten();
     let docs = users
         .flatten()
         .map(|u| u.path().join("Documents/SPGAME/Football Life"));
-    docs.filter(|p| p.is_dir()).min()
+    let found = docs.filter(|p| p.is_dir()).min();
+    // On Windows the "prefix" is the user profile: Documents, or OneDrive's when it is redirected.
+    #[cfg(windows)]
+    let found = found.or_else(|| {
+        ["Documents", "OneDrive/Documents"]
+            .map(|d| prefix.join(d).join("SPGAME/Football Life"))
+            .into_iter()
+            .find(|p| p.is_dir())
+    });
+    found
 }
 
 /// Applies `key=value` pairs to `settings.dat` and [`graphics::FILE`] under `docs`, each key to

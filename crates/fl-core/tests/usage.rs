@@ -4,7 +4,6 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -209,8 +208,10 @@ fn nothing_is_removed_while_an_apply_is_interrupted() {
     assert!(ws.state.mods.contains(&"faces".to_string()));
 }
 
+#[cfg(unix)]
 #[test]
 fn symlinks_lose_only_the_link() {
+    use std::os::unix::fs::symlink;
     let (_, mut ws) = three("usage-links");
     ws.state.disabled.insert("faces".into());
     apply(&mut ws);

@@ -77,11 +77,37 @@ pub fn remove_path(p: &Path) -> Result<()> {
     r.map_err(io(p))
 }
 
-/// (device, inode) of a file, from metadata read without following symlinks: two paths with the
-/// same id are hardlinks to one file.
-pub fn file_id(m: &fs::Metadata) -> (u64, u64) {
+/// (device, inode) of `p`, from metadata read without following symlinks (`m`): two paths with
+/// the same id are hardlinks to one file.
+#[cfg(unix)]
+pub fn file_id(_p: &Path, m: &fs::Metadata) -> (u64, u64) {
     use std::os::unix::fs::MetadataExt;
     (m.dev(), m.ino())
+}
+
+/// (volume serial, file index) of `p`, the Windows (device, inode); `p` is opened without
+/// following a reparse point. A path that cannot be opened gets (0, 0) and matches nothing real.
+#[cfg(windows)]
+pub fn file_id(p: &Path, _m: &fs::Metadata) -> (u64, u64) {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+    };
+    let file = fs::OpenOptions::new()
+        .access_mode(0)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(p);
+    let Ok(file) = file else { return (0, 0) };
+    // SAFETY: a zeroed BY_HANDLE_FILE_INFORMATION is valid; the handle lives as long as `file`.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return (0, 0);
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    (u64::from(info.dwVolumeSerialNumber), index)
 }
 
 /// Visits every regular file under `root/rel` in sorted order without following symlinks.

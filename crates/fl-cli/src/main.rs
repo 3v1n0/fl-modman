@@ -128,7 +128,7 @@ fn run(cli: Cli) -> Result<()> {
     let dir = cli
         .workspace
         .or_else(|| std::env::var_os("FL_MODMAN").map(PathBuf::from));
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home = std::env::home_dir().unwrap_or_default();
     let (cmd, mut ws) = match (cli.cmd, dir) {
         (Cmd::Detect, _) => return detect_cmd(&home),
         (Cmd::Doctor, _) => return doctor(&home),
@@ -406,6 +406,10 @@ fn detect_cmd(home: &Path) -> Result<()> {
 
 /// Reports whether a Steam config holds the overrides; never edits Steam files (Q18).
 fn doctor(home: &Path) -> Result<()> {
+    if cfg!(windows) {
+        println!("ok: on Windows the game needs no launch options");
+        return Ok(());
+    }
     match detect::overrides_set(home) {
         Some(f) => println!("ok: the overrides are set in {}", f.display()),
         None => println!("the overrides are not in any Steam shortcuts.vdf or localconfig.vdf"),
