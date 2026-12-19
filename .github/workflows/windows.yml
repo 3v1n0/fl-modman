@@ -19,7 +19,9 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
       - name: Build
-        run: cargo build --release --locked -p fl-gui -p fl-cli
+        run: |
+          cargo build --release --locked -p fl-gui -p fl-cli
+          cargo build --release --locked -p fl-gui --example pad_events
       - name: Package
         shell: pwsh
         run: |
@@ -36,3 +38,4 @@ jobs:
           path: |
             dist/*.zip
             dist/*.zip.sha256
+            target/release/examples/pad_events.exe
