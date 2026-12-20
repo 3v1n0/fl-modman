@@ -1,8 +1,9 @@
-//! The host OS: the running game (`/proc` on Linux, `tasklist` on Windows), in-process zip/7z and
-//! the system's rar tools.
+//! The host OS: the running game (`/proc` on Linux, `tasklist` on Windows) and in-process zip,
+//! 7z and rar extraction (no system tool is ever run on an archive).
 
 use std::fs;
 use std::path::Path;
+#[cfg(windows)]
 use std::process::Command;
 
 use crate::error::{Result, input, io};
@@ -55,6 +56,7 @@ impl Host for Native {
 }
 
 /// A command that opens no console window on Windows (the GUI is not a console program).
+#[cfg(windows)]
 fn command(program: &str) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
@@ -67,9 +69,10 @@ pub(crate) enum RarOutcome {
     Done,
     /// The archive is encrypted: no tool will open it without the password.
     Password,
-    /// Over the limits: no other tool gets a try.
+    /// Over the limits.
     Refused(String),
-    Failed(String),
+    /// Not a RAR `rars` can read.
+    Failed,
 }
 
 /// RAR (1.5 to 7) in process with `rars`: no 7-Zip or unrar needed. Members stay inside `to`;
@@ -81,7 +84,7 @@ pub(crate) fn unpack_rar(src: &Path, to: &Path, limits: Limits) -> RarOutcome {
     let classify = |e: rars::Error| match e.limit_detail() {
         Some(d) if d.kind == rars::LimitKind::TotalOutput => RarOutcome::Refused(limits.too_big()),
         _ if e.kind() == rars::ErrorKind::PasswordRequired => RarOutcome::Password,
-        _ => RarOutcome::Failed(e.to_string()),
+        _ => RarOutcome::Failed,
     };
     let archive = match rars::ArchiveReader::read_path(src) {
         Ok(a) => a,
@@ -158,37 +161,23 @@ impl std::io::Read for Budget<'_> {
 const PASSWORD: &str =
     "the archive has a password: extract it with 7-Zip or WinRAR, then add the folder";
 
-/// The system's extractors, in the order they are tried. No unrar: it has no switch to skip
-/// symlink entries, and before 6.12 it writes through them outside the target.
-const TOOLS: &[&[&str]] = &[
-    &["7z", "x", "-y", "-snl-", "-p-", "-o@D", "--", "@S"],
-    &["7zz", "x", "-y", "-snl-", "-p-", "-o@D", "--", "@S"],
-    #[cfg(windows)]
-    &[
-        r"C:\Program Files\7-Zip\7z.exe",
-        "x",
-        "-y",
-        "-snl-",
-        "-p-",
-        "-o@D",
-        "--",
-        "@S",
-    ],
-    &["bsdtar", "-xf", "@S", "-C", "@D"],
-    #[cfg(windows)]
-    &["tar", "-xf", "@S", "-C", "@D"],
-];
+/// What any archive the in-process extractors cannot open gets: no system tool is run, since
+/// none of them would be held to the limits.
+fn unopenable(src: &Path) -> crate::error::Error {
+    let name = src.file_name().unwrap_or(src.as_os_str()).to_string_lossy();
+    input(format!(
+        "could not open {name}: extract it with 7-Zip or WinRAR and add the folder"
+    ))
+}
 
-/// zip, 7z and rar in process; a rar `rars` cannot read, and anything else, with the first of `7z`, `7zz`, `bsdtar`
-/// (on Windows also 7-Zip's default install path and the system `tar`, which is bsdtar) that
-/// succeeds. 7-Zip skips symlink entries (`-snl-`).
+/// zip, 7z and rar in process, held to `limits`; anything else, or an archive these cannot
+/// open, is refused.
 fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
     let fail = |e: String| input(format!("{}: {e}", src.display()));
-    let mut errors = Vec::new();
     match ext(&src.to_string_lossy()).as_str() {
         "zip" => {
             let file = fs::File::open(src).map_err(io(src))?;
-            let mut zip = zip::ZipArchive::new(file).map_err(|e| fail(e.to_string()))?;
+            let mut zip = zip::ZipArchive::new(file).map_err(|_| unopenable(src))?;
             // The reader stops each entry at the size the central directory declares, so the
             // declared sizes bound what is written.
             let mut declared = 0u64;
@@ -200,7 +189,7 @@ fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
                 declared = declared.saturating_add(size);
             }
             limits.check(zip.len() as u64, declared).map_err(fail)?;
-            return zip.extract(to).map_err(|e| fail(e.to_string()));
+            zip.extract(to).map_err(|e| fail(e.to_string()))
         }
         "7z" => {
             use sevenz_rust2::Error as E;
@@ -218,62 +207,23 @@ fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
                 };
                 sevenz_rust2::default_entry_extract_fn(e, &mut r, dest)
             });
-            return unpacked.map_err(|e| match e {
+            unpacked.map_err(|e| match e {
                 // Built without AES: an encrypted 7z (data or headers) names its AES coder.
                 E::UnsupportedCompressionMethod(m) if m == "AES256_SHA256" => fail(PASSWORD.into()),
                 E::PasswordRequired | E::MaybeBadPassword(_) => fail(PASSWORD.into()),
+                // Nothing extracted yet: the archive itself could not be read.
+                _ if entries == 0 => unopenable(src),
                 e => fail(e.to_string()),
-            });
+            })
         }
         "rar" => match unpack_rar(src, to, limits) {
-            RarOutcome::Done => return Ok(()),
-            RarOutcome::Password => return Err(fail(PASSWORD.into())),
-            RarOutcome::Refused(e) => return Err(fail(e)),
-            // A RAR rars cannot read yet: the system's tools below get a try.
-            RarOutcome::Failed(e) => errors.push(format!("rars: {e}")),
+            RarOutcome::Done => Ok(()),
+            RarOutcome::Password => Err(fail(PASSWORD.into())),
+            RarOutcome::Refused(e) => Err(fail(e)),
+            RarOutcome::Failed => Err(unopenable(src)),
         },
-        _ => {}
+        _ => Err(unopenable(src)),
     }
-    let (s, d) = (src.to_string_lossy(), to.to_string_lossy());
-    for tool in TOOLS {
-        let _ = fs::remove_dir_all(to);
-        fs::create_dir_all(to).map_err(io(to))?;
-        // One pass, so a path that contains "@D" is never substituted twice.
-        let args = tool[1..].iter().map(|a| {
-            let mut out = String::new();
-            let mut rest = *a;
-            while let Some(i) = rest.find('@') {
-                out.push_str(&rest[..i]);
-                let (sub, n) = match &rest[i..].get(..2) {
-                    Some("@S") => (s.as_ref(), 2),
-                    Some("@D") => (d.as_ref(), 2),
-                    _ => ("@", 1),
-                };
-                out.push_str(sub);
-                rest = &rest[i + n..];
-            }
-            out + rest
-        });
-        // No tool may sit waiting for a password on a stdin nobody types into.
-        let run = command(tool[0])
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .output();
-        match run {
-            Ok(o) if o.status.success() => return Ok(()),
-            Ok(o) => errors.push(format!(
-                "{}: {}",
-                tool[0],
-                String::from_utf8_lossy(&o.stderr).trim()
-            )),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => errors.push(format!("{}: {e}", tool[0])),
-        }
-    }
-    if errors.is_empty() {
-        errors.push("no extractor: install 7-Zip with RAR support (7z) or bsdtar".into());
-    }
-    Err(fail(errors.join("; ")))
 }
 
 /// Rejects a tree that holds a symlink or an entry whose canonical path is outside `root`.
@@ -448,12 +398,6 @@ mod limit_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unrar_is_not_a_fallback() {
-        // unrar has no switch to skip links, and before 6.12 it writes through them.
-        assert!(TOOLS.iter().all(|t| t[0] != "unrar"));
-    }
 
     #[test]
     fn the_post_extract_check_rejects_links_and_accepts_plain_trees() {

@@ -39,11 +39,12 @@ fl-modman settings get | settings set key=value ...
 fl-modman doctor                         # Proton launch options (never edits Steam files)
 ```
 
-**Import.** zip, 7z and rar in process (rar with `rars`, RAR 1.5 to 7); a password-protected rar or 7z
-(also with encrypted headers) is refused with a message and no tool is tried; a rar `rars` cannot read falls back to the first of `7z`, `7zz`,
-`bsdtar` that succeeds, never prompting for a password (stdin closed); not `unrar`, which has no switch to skip symlink entries. An in-process zip, 7z or rar that would unpack
-to more than 64 GiB or 200,000 entries is refused (declared sizes first, then the bytes actually written), and no
-tool is tried after it. Root detection
+**Import.** zip, 7z and rar in process only (rar with `rars`, RAR 1.5 to 7); no system extractor is ever run, since
+none would be held to the limits. A password-protected rar or 7z (also with encrypted headers) is refused with "the
+archive has a password: extract it with 7-Zip or WinRAR, then add the folder". Any other extension, or an archive
+the in-process code cannot open (a 7z renamed to `.rar`), is refused with "could not open <file name>: extract it
+with 7-Zip or WinRAR and add the folder". An archive that would unpack to more than 64 GiB or 200,000 entries is
+refused (declared sizes first, then the bytes actually written). Root detection
 descends single wrapper folders, ignores readme/image files, and stops at the first level that looks like one of the
 five types (Q7), case-insensitively, the most confident kind winning: `download/*.cpk` names present in the base →
 download; `.lua` files → lua module (every top-level `.lua` becomes a `lua.module`); a `stadium*` entry, or livecpk
@@ -145,7 +146,7 @@ it. The public API stays flat (`fl_core::{build, plan, manifest, import, setting
 | `kinds/` | `livecpk lua stadium download loose` | One `ModKind` per mod type: `detect` (confidence that an extracted root is this kind), `contribute` (payload layout, puts, `cpk_root`/`lua_module`/`map_teams`), `describe` (label, `--type` value). `KINDS` is a static registry; no runtime loading. |
 | `codec/` | `sider_ini map_teams settings_dat graphics` | Byte-exact codecs (`render(parse(x)) == x`; binary files write only documented bytes). |
 | `ports.rs` | | `Host`: the game-running check and archive extraction, the two things a Windows build would replace. |
-| `adapters/` | `linux fs detect` | The Linux `Host` (`/proc`, zip/7z, system rar tools), the filesystem edge (atomic writes, hardlink-or-copy, walk, hashing: plain functions, `std::fs` is already portable), game discovery. |
+| `adapters/` | `linux fs detect` | The Linux `Host` (`/proc`, in-process zip/7z/rar), the filesystem edge (atomic writes, hardlink-or-copy, walk, hashing: plain functions, `std::fs` is already portable), game discovery. |
 | `workspace/` | `mod apply scan index import settings usage` | State, history and generations; apply/recover/restore/rollback/accept-drift with the drift check; cached scans and the base snapshot; `index.json` and package loading; import; `settings.dat` + `GRAPHICS000000` files; disk usage. |
 
 **Add a mod kind:** write `kinds/<kind>.rs` with a unit struct implementing `ModKind` (`detect` returns 0 or a

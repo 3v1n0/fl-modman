@@ -538,3 +538,45 @@ fn an_archive_with_no_mod_content_says_so_and_lists_what_it_saw() {
     let m = import(&mut ws, &src, lua).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(m.root, "Pack");
 }
+
+/// Every file under `root`, relative to it.
+fn files_under(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                out.push(p.strip_prefix(root).unwrap().display().to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// No system extractor is tried: a 7z renamed to `.rar` (which `rars` cannot read) and an
+/// unknown extension are refused before anything reaches the workspace.
+#[test]
+fn an_archive_the_in_process_extractors_cannot_open_is_refused() {
+    let (_, mut ws) = lab("imp-unopenable");
+    let src = fresh("imp-unopenable-src");
+    write_files(&src.join("7z-in"), &[("Mod/common/c.dds", "c")]);
+    let seven = src.join("real.7z");
+    sevenz_rust2::compress_to_path(src.join("7z-in"), &seven).unwrap();
+    let before = files_under(&ws.dir);
+    for name in ["lie.rar", "x.pack"] {
+        fs::copy(&seven, src.join(name)).unwrap();
+        let err = import(&mut ws, &src.join(name), Options::default())
+            .err()
+            .unwrap_or_else(|| panic!("{name} must be refused"))
+            .to_string();
+        let want =
+            format!("could not open {name}: extract it with 7-Zip or WinRAR and add the folder");
+        assert!(err.contains(&want), "{name}: {err}");
+        assert!(!ws.dir.join("staging/archive").exists(), "{name}");
+        assert_eq!(files_under(&ws.dir), before, "{name}");
+    }
+}

@@ -106,7 +106,8 @@ On the first run it looks for FL27 installs, lets you pick one and takes a snaps
 it is: the name, size and date of every file, in a few seconds. That snapshot is your base.
 
 zip, 7z and rar work out of the box (rar through the bundled [rars](https://crates.io/crates/rars)).
-An archive with a password is not opened: extract it with 7-Zip or WinRAR and add the folder.
+An archive with a password, or one in another format, is not opened: extract it with 7-Zip or
+WinRAR and add the folder. No system extractor is ever run on a downloaded archive.
 
 ### Windows
 
