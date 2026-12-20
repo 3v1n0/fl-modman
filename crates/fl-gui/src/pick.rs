@@ -72,6 +72,24 @@ pub fn detected(app: &mut App, found: Found) {
 /// Wine prefixes exist only on Linux; on Windows the game's settings live in Documents.
 const WINE: bool = cfg!(unix);
 
+/// The actions under the install list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Rescan,
+    Prefix,
+    Folder,
+}
+
+impl Choice {
+    fn label(self) -> &'static str {
+        match self {
+            Choice::Rescan => "Scan again",
+            Choice::Prefix => "Choose a Wine prefix…",
+            Choice::Folder => "Choose another folder…",
+        }
+    }
+}
+
 fn show_path(p: Option<&Path>) -> String {
     p.map_or("none (game settings unavailable)".into(), |p| {
         p.display().to_string()
@@ -136,18 +154,16 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
         })
     });
-    let labels: &[&str] = match WINE {
-        true => &[
-            "Scan again",
-            "Choose a Wine prefix…",
-            "Choose another folder…",
-        ],
-        false => &["Scan again", "Choose another folder…"],
+    let choices: &[Choice] = match WINE {
+        true => &[Choice::Rescan, Choice::Prefix, Choice::Folder],
+        false => &[Choice::Rescan, Choice::Folder],
     };
-    match ui::actions(ui, &mut app.nav, labels) {
-        Some(0) => detect(app),
-        Some(i) => {
-            app.pick.browse = Some((WINE && i == 1, Browser::new(&home(), false)));
+    let labels: Vec<&str> = choices.iter().map(|c| c.label()).collect();
+    match ui::actions(ui, &mut app.nav, &labels).map(|i| choices[i]) {
+        Some(Choice::Rescan) => detect(app),
+        Some(c) => {
+            let for_prefix = c == Choice::Prefix;
+            app.pick.browse = Some((for_prefix, Browser::new(&home(), false)));
             app.nav.reset();
         }
         None => {}
