@@ -33,7 +33,7 @@ pub enum Error {
     Drift(Vec<String>),
     /// Import could not tell the mod root: the candidate roots and their types.
     #[error(
-        "cannot tell the mod root (candidates: {}); re-run with --root <path in the archive>",
+        "cannot tell the mod root (candidates: {}); re-run with --root <path in the archive> (repeat it for parts of one mod)",
         .0.iter().map(|(r, k)| format!("{r} ({k:?})")).collect::<Vec<_>>().join(", ")
     )]
     AmbiguousRoot(Vec<(String, crate::kinds::Kind)>),

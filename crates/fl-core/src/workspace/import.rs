@@ -2,6 +2,7 @@
 //! descended, readme/images ignored, FL layout matched case-insensitively) → a kind (`kinds`) →
 //! `mods/<id>/` with its `mod.toml`, generated or given, enabled at the bottom of the list.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +14,7 @@ use crate::base::Snapshot;
 use crate::build::{Conflict, build};
 use crate::error::{Error, Result, input, io};
 use crate::kinds::{self, JUNK, Kind, Listing, Root};
-use crate::manifest::{FILE_NAME, Package};
+use crate::manifest::{FILE_NAME, Manifest, Package};
 use crate::paths::{self, ext};
 use crate::target::Target;
 
@@ -24,16 +25,18 @@ pub struct Options<'a> {
     pub kind: Option<Kind>,
     /// `--team <id>[,<slot>]`: the team of a stadium.
     pub team: Option<&'a str>,
-    /// `--root`: the mod root, relative to the archive.
-    pub root: Option<&'a str>,
+    /// `--root` (repeatable): the mod roots, relative to the archive; several roots that do not
+    /// overlap (a livecpk folder and a Lua module side by side) import as one mod.
+    pub roots: &'a [&'a str],
     /// `--manifest`: a `mod.toml` (from `catalog/`) to use instead of a generated one.
     pub manifest: Option<&'a Path>,
 }
 
 pub struct Imported {
     pub id: String,
-    /// The mod root, relative to the archive.
+    /// The mod root, relative to the archive (roots joined with ` + `).
     pub root: String,
+    /// The kind of the (first) root.
     pub kind: Kind,
     /// Tree paths the mod puts.
     pub files: Vec<String>,
@@ -102,6 +105,41 @@ fn rel(top: &Path, dir: &Path) -> String {
     }
 }
 
+/// The payload files under `dir` (readme and image files at its top and `__MACOSX` left out);
+/// a link or special file is an error.
+fn payload(dir: &Path) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+    let mut add = |rel: &str, _: &Path, _: &fs::Metadata| {
+        let junk = !rel.contains('/') && JUNK.contains(&ext(rel).as_str());
+        if !junk && !rel.starts_with("__MACOSX/") {
+            files.push(rel.to_string());
+        }
+        Ok(())
+    };
+    let mut skipped = Vec::new();
+    walk_files(dir, "", &mut add, &mut skipped)?;
+    match skipped.first() {
+        Some(s) => Err(input(format!(
+            "the archive holds a link or special file: {s}"
+        ))),
+        None => Ok(files),
+    }
+}
+
+/// One manifest with the puts and document entries of every root's, in order (the shape of the
+/// catalog's multi-part mods).
+fn merge(parts: Vec<Result<Manifest>>) -> Result<Manifest> {
+    let mut all = Manifest::default();
+    for m in parts {
+        let m = m?;
+        all.put.extend(m.put);
+        all.cpk_root.extend(m.cpk_root);
+        all.lua_module.extend(m.lua_module);
+        all.map_teams.extend(m.map_teams);
+    }
+    Ok(all)
+}
+
 /// Imports an archive or folder as `mods/<id>/` (id from its name) and enables it at the
 /// bottom of the list. The mod is built in `staging/` and moved into `mods/` only once it loads;
 /// a given manifest must find every `put.from` in the payload.
@@ -131,39 +169,60 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         HOST.extract(src, &top).map(|()| top)?
     };
     let base = ws.base()?;
-    let dir = match opt.root {
-        Some(r) => top.join(paths::normalize(r)?),
-        None => find_root(&top, &base, &ws.t)?,
+    let dirs = match opt.roots {
+        [] => vec![find_root(&top, &base, &ws.t)?],
+        roots => roots
+            .iter()
+            .map(|r| paths::normalize(r).map(|r| top.join(r)))
+            .collect::<Result<Vec<_>>>()?,
     };
-    let kind = opt.kind.or(kinds::detect(&listing(&dir, &base, &ws.t)?));
-    let kind = kind.ok_or_else(|| input("cannot tell the mod type; pass --type"))?;
-    let name = dir.file_name().filter(|_| dir != top);
-    let name = name.map_or(stem.clone(), |n| n.to_string_lossy().into_owned());
-
-    let mut files = Vec::new();
-    let mut add = |rel: &str, _: &Path, _: &fs::Metadata| {
-        let junk = !rel.contains('/') && JUNK.contains(&ext(rel).as_str());
-        if !junk && !rel.starts_with("__MACOSX/") {
-            files.push(rel.to_string());
+    if dirs.len() > 1 && opt.kind.is_some() {
+        return Err(input("--type takes a single --root"));
+    }
+    for (i, a) in dirs.iter().enumerate() {
+        if let Some(b) = dirs[i + 1..]
+            .iter()
+            .find(|b| a.starts_with(b) || b.starts_with(a))
+        {
+            let (a, b) = (rel(&top, a), rel(&top, b));
+            return Err(input(format!("the roots {a} and {b} overlap")));
         }
-        Ok(())
-    };
-    let mut skipped = Vec::new();
-    walk_files(&dir, "", &mut add, &mut skipped)?;
-    if let Some(s) = skipped.first() {
-        return Err(input(format!(
-            "the archive holds a link or special file: {s}"
-        )));
     }
     let (t, team) = (&ws.t, opt.team);
-    let (name, files, base) = (name.as_str(), files.as_slice(), &base);
-    let c = kind.contribute(&Root {
-        name,
-        files,
-        base,
-        t,
-        team,
-    });
+    let (mut found, mut copies, mut manifests) = (Vec::new(), Vec::new(), Vec::new());
+    for dir in &dirs {
+        let kind = opt.kind.or(kinds::detect(&listing(dir, &base, t)?));
+        let kind = kind.ok_or_else(|| input("cannot tell the mod type; pass --type"))?;
+        let name = dir.file_name().filter(|_| *dir != top);
+        let name = name.map_or(stem.clone(), |n| n.to_string_lossy().into_owned());
+        let files = payload(dir)?;
+        let (name, files, base) = (name.as_str(), files.as_slice(), &base);
+        let c = kind.contribute(&Root {
+            name,
+            files,
+            base,
+            t,
+            team,
+        });
+        copies.extend(c.files.into_iter().map(|(from, to)| (dir.join(from), to)));
+        manifests.push(c.manifest);
+        found.push(kind);
+    }
+    let mut seen = BTreeSet::new();
+    if let Some((_, to)) = copies
+        .iter()
+        .find(|(_, to)| !seen.insert(to.to_lowercase()))
+    {
+        return Err(input(format!("two roots hold {to}")));
+    }
+    let manifest = match manifests.len() {
+        1 => manifests.remove(0),
+        _ => merge(manifests).map(|m| Manifest {
+            name: Some(stem.clone()),
+            ..m
+        }),
+    };
+    let (kind, base) = (found[0], &base);
     let toml = match (opt.manifest, team) {
         (Some(_), Some(_)) => {
             return Err(input(
@@ -172,7 +231,7 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         }
         (Some(m), None) => fs::read_to_string(m).map_err(io(m))?,
         (None, _) => {
-            let m = c.manifest?;
+            let m = manifest?;
             if team.is_some() && m.map_teams.is_empty() {
                 return Err(input(format!(
                     "--team is for stadiums, and this mod is {kind:?}: pass --type stadium if it is one"
@@ -181,10 +240,10 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
             toml::to_string(&m).expect("manifest serializes")
         }
     };
-    for (from, to) in &c.files {
-        let (from, to) = (dir.join(from), out.join(to));
+    for (from, to) in &copies {
+        let to = out.join(to);
         fs::create_dir_all(to.parent().expect("file")).map_err(io(&out))?;
-        fs::copy(&from, &to).map_err(io(&from))?;
+        fs::copy(from, &to).map_err(io(from))?;
     }
     fs::write(out.join(FILE_NAME), toml).map_err(io(&out))?;
     write_index(&out)?;
@@ -199,7 +258,8 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let _ = fs::remove_dir_all(&staging);
     ws.state.mods.push(id.clone());
     ws.save()?;
-    let (files, root) = (pkgs[&id].puts.keys().cloned().collect(), rel(&top, &dir));
+    let root: Vec<String> = dirs.iter().map(|d| rel(&top, d)).collect();
+    let (files, root) = (pkgs[&id].puts.keys().cloned().collect(), root.join(" + "));
     let map_teams = pkgs[&id].manifest.map_teams.clone();
     Ok(Imported {
         id,

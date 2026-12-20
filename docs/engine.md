@@ -25,7 +25,7 @@ engine behind the future GUI and a dev/test tool, not a polished user interface.
 fl-modman detect                         # candidates: game folders (FL_2027.exe) and prefixes with SPGAME/Football Life
 fl-modman init <game> [--prefix <pfx>]   # workspace + base snapshot
 export FL_MODMAN=<workspace>             # or pass -w <workspace> to every command below
-fl-modman import <archive|dir> [--type livecpk|lua|stadium|download|loose] [--team <id>[,<slot>]] [--root <path>]
+fl-modman import <archive|dir> [--type livecpk|lua|stadium|download|loose] [--team <id>[,<slot>]] [--root <path>]...
                  [--manifest <mod.toml>]  # e.g. catalog/<id>/mod.toml instead of a generated one
 fl-modman list | enable <id> | disable <id> | move <id> <index> | remove <id>
 fl-modman usage                          # disk usage per mod, totals, reclaimable, filesystem warning
@@ -48,7 +48,10 @@ download; `.lua` files → lua module (every top-level `.lua` becomes a `lua.mod
 folders next to a Stadium Server `AddOn/` → stadium (needs `--team`, an id or a team name from the base rows' `# Name`
 comments; the slot defaults to the most frequent `bg/stNNN/`
 folder in the mod, e.g. `model/bg/st009/`, then to the team's base `map_teams` row; import prints the row); a livecpk top folder (`targets/fl27.toml` `livecpk_dirs`) → livecpk; a `.dll`/`.asi` or a file named like a
-game-root file → loose. Otherwise it fails with the candidate roots for `--root`. `--team` on anything but a generated
+game-root file → loose. Otherwise it fails with the candidate roots for `--root`. `--root` given more than once imports
+roots that do not overlap as one mod (e.g. `eFutsal/livecpk/efutsal` + `eFutsal/modules`): each root is laid out by its
+own kind and the `mod.toml` holds the union of their `put`, `cpk_root`, `lua_module` and `map_teams`, the shape of the
+catalog's multi-part mods (`catalog/referee-kit-server-2526/mod.toml`); two roots putting the same path are refused. `--team` on anything but a generated
 stadium manifest is an error. `--manifest` copies the given `mod.toml` instead of generating one; it must load against
 the payload (every `put.from` matches a file). The mod is built in `staging/` and moved to `mods/` only once its
 `mod.toml` loads; it is enabled at the bottom of the list.

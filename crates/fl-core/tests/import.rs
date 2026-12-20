@@ -195,7 +195,7 @@ fn an_ambiguous_archive_lists_candidates_and_takes_a_root() {
         &mut ws,
         &src,
         Options {
-            root: Some("Pack/B"),
+            roots: &["Pack/B"],
             ..Default::default()
         },
     )
@@ -203,6 +203,50 @@ fn an_ambiguous_archive_lists_candidates_and_takes_a_root() {
     assert_eq!(m.files, ["SiderAddons/livecpk/B/common/y.dds"]);
     let err = import(&mut ws, &src, Options::default()).err().unwrap();
     assert!(err.to_string().contains("already exists"), "{err}");
+}
+
+#[test]
+fn a_livecpk_and_a_lua_module_side_by_side_import_as_one_mod() {
+    let (_, mut ws) = lab("imp-both");
+    let src = fresh("imp-both-src").join("eFutsal");
+    write_files(
+        &src,
+        &[
+            ("eFutsal/livecpk/efutsal/common/ball.dds", "b"),
+            ("eFutsal/modules/efutsal.lua", "return {}"),
+            ("eFutsal/modules/efutsal.ini", "x=1"),
+        ],
+    );
+    let err = import(&mut ws, &src, Options::default()).err().unwrap();
+    let err = err.to_string();
+    assert!(
+        err.contains("eFutsal/livecpk/efutsal (Livecpk), eFutsal/modules (Lua)"),
+        "{err}"
+    );
+    // Overlapping roots are refused.
+    let roots = ["eFutsal/livecpk", "eFutsal/livecpk/efutsal"];
+    let opt = |roots| Options {
+        roots,
+        ..Default::default()
+    };
+    let err = import(&mut ws, &src, opt(&roots)).err().unwrap();
+    assert!(err.to_string().contains("overlap"), "{err}");
+    let roots = ["eFutsal/livecpk/efutsal", "eFutsal/modules"];
+    let m = import(&mut ws, &src, opt(&roots)).unwrap();
+    assert_eq!(m.root, "eFutsal/livecpk/efutsal + eFutsal/modules");
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/livecpk/efutsal/common/ball.dds",
+            "SiderAddons/modules/efutsal.ini",
+            "SiderAddons/modules/efutsal.lua",
+        ]
+    );
+    let pkg = &ws.packages().unwrap()["efutsal"];
+    assert_eq!(pkg.manifest.cpk_root, [r".\livecpk\efutsal"]);
+    assert_eq!(pkg.manifest.lua_module, ["efutsal.lua"]);
+    assert_eq!(pkg.manifest.put.len(), 2);
+    assert_eq!(pkg.manifest.name.as_deref(), Some("eFutsal"));
 }
 
 /// A RAR5 archive of `files`, written at test time (no third-party archives in the repo).

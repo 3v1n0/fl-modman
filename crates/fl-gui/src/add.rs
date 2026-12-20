@@ -31,7 +31,8 @@ pub struct Add {
     pub stage: Stage,
     browser: Browser,
     src: Option<PathBuf>,
-    root: Option<String>,
+    /// The roots picked (empty: detect).
+    roots: Vec<String>,
 }
 
 impl Default for Add {
@@ -46,7 +47,7 @@ impl Default for Add {
             stage: Stage::Browse,
             browser: Browser::new(&start, true),
             src: None,
-            root: None,
+            roots: Vec::new(),
         }
     }
 }
@@ -61,18 +62,30 @@ pub fn team_stage(cache: Option<&Cache>) -> Stage {
     }
 }
 
+/// Whether the candidate roots are parts of one mod: each of another kind, none inside another
+/// (a livecpk folder next to a Lua module).
+fn parts(roots: &[(String, Kind)]) -> bool {
+    let inside = |a: &str, b: &str| a == "." || b.starts_with(&format!("{a}/"));
+    let kinds: std::collections::BTreeSet<_> = roots.iter().map(|r| r.1.describe()).collect();
+    let nested = roots
+        .iter()
+        .any(|a| roots.iter().any(|b| inside(&a.0, &b.0)));
+    roots.len() > 1 && kinds.len() == roots.len() && !nested
+}
+
 fn start(app: &mut App, team: Option<String>) {
-    let (Some(src), root) = (app.add.src.clone(), app.add.root.clone()) else {
+    let (Some(src), roots) = (app.add.src.clone(), app.add.roots.clone()) else {
         return;
     };
     app.with_ws("Importing…", move |ws| {
-        let (team, root) = (team.as_deref(), root.as_deref());
+        let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
+        let (team, roots) = (team.as_deref(), roots.as_slice());
         let m = import(
             ws,
             &src,
             Options {
                 team,
-                root,
+                roots,
                 ..Default::default()
             },
         )?;
@@ -122,7 +135,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 .browser
                 .ui(ui, &mut app.nav, false, "Import this folder");
             if let Some(Some(src)) = picked {
-                (app.add.src, app.add.root) = (Some(src), None);
+                (app.add.src, app.add.roots) = (Some(src), Vec::new());
                 start(app, None);
             }
         }
@@ -132,16 +145,26 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let mut picked = None;
             ui::body(ui, |ui| {
                 ui::card(ui, "Several folders look like a mod root", |ui| {
+                    if parts(&roots) {
+                        let all = roots.iter().map(|r| r.0.clone()).collect();
+                        let kinds: Vec<String> =
+                            roots.iter().map(|r| format!("{:?}", r.1)).collect();
+                        let label =
+                            ["Both (one mod)", "All (one mod)"][usize::from(roots.len() > 2)];
+                        if Row::new(label, kinds.join(" + ")).nav(ui, &mut app.nav) {
+                            picked = Some(all);
+                        }
+                    }
                     for (root, kind) in &roots {
                         if Row::new(root, format!("{kind:?}")).nav(ui, &mut app.nav) {
-                            picked = Some(root.clone());
+                            picked = Some(vec![root.clone()]);
                         }
                     }
                 })
             });
             match picked {
                 Some(r) => {
-                    app.add.root = Some(r);
+                    app.add.roots = r;
                     start(app, None);
                 }
                 None => app.add.stage = Stage::Roots(roots),
@@ -206,5 +229,22 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
             None => app.add.stage = Stage::Preview(m),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fl_core::kinds::KINDS;
+
+    #[test]
+    fn both_is_offered_for_roots_of_different_kinds_that_do_not_nest() {
+        let (cpk, lua) = (KINDS[0], KINDS[1]);
+        let r = |p: &str, k| (p.to_string(), k);
+        assert!(parts(&[r("e/livecpk/e", cpk), r("e/modules", lua)]));
+        assert!(!parts(&[r("A", cpk), r("B", cpk)]), "same kind");
+        assert!(!parts(&[r("e", cpk), r("e/modules", lua)]), "nested");
+        assert!(!parts(&[r(".", cpk), r("modules", lua)]), "top holds all");
+        assert!(!parts(&[r("e/modules", lua)]));
     }
 }

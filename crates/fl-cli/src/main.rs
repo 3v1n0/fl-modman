@@ -50,9 +50,10 @@ enum Cmd {
         /// team's row in map_teams.txt
         #[arg(long)]
         team: Option<String>,
-        /// Mod root, relative to the archive.
+        /// Mod root, relative to the archive; give it more than once to import roots side by
+        /// side (a livecpk folder and a Lua module) as one mod.
         #[arg(long)]
-        root: Option<String>,
+        root: Vec<String>,
         /// Use this mod.toml (e.g. catalog/<id>/mod.toml) instead of generating one.
         #[arg(long)]
         manifest: Option<PathBuf>,
@@ -165,11 +166,12 @@ fn run(cli: Cli) -> Result<()> {
             root,
             manifest,
         } => {
-            let (team, root, manifest) = (team.as_deref(), root.as_deref(), manifest.as_deref());
+            let roots: Vec<&str> = root.iter().map(String::as_str).collect();
+            let (team, manifest) = (team.as_deref(), manifest.as_deref());
             let opt = Options {
                 kind,
                 team,
-                root,
+                roots: &roots,
                 manifest,
             };
             let m = import(&mut ws, &src, opt)?;

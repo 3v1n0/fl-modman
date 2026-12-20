@@ -74,7 +74,8 @@ installed (base)" card opens with A, one row per item).
    ⚠ "X overrides N file(s) of Y" badges, the collapsed "Already installed (base)" card, and **Apply changes** → plan summary → confirm → apply. An interrupted generation shows Finish / Roll
    back; drift shows the changed files with Accept as new base / Restore.
 3. **Add mod**: browse to a zip/7z/rar or folder → import → preview (type, root, files, conflicts) → Keep or
-   Discard. Ambiguous roots are picked from a list; a stadium asks its team from a list by name
+   Discard. Ambiguous roots are picked from a list; when they are of different kinds and none holds
+   another (a livecpk folder and a Lua module), "Both (one mod)" comes first and imports them together; a stadium asks its team from a list by name
    ("Inter (119) - Giuseppe Meazza", from the comments of the base `map_teams.txt` rows, sorted by name), or "Type a
    team id" for the numeric picker.
 4. **History**: generations newest first (note, age, mods); A on a row or "Go back to this" (the last focused
