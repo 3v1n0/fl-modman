@@ -225,8 +225,16 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         }
         Stage::Preview(m) => match preview(app, ui, &m) {
             // Stay in the same folder: mods are often added several in a row.
+            // The focus returns to the archive just imported, never to the action column, where
+            // Enter would import the whole folder. egui's own keyboard focus is dropped too: Enter
+            // clicks the button egui focuses, and the next screen's column may reuse its id.
             Some(true) => {
                 app.nav.reset();
+                let name = app.add.src.as_ref().and_then(|s| s.file_name());
+                if let Some(i) = name.and_then(|n| app.add.browser.index_of(n)) {
+                    app.nav.set_focus(i);
+                }
+                ui.memory_mut(|m| m.focused().map(|id| m.surrender_focus(id)));
                 app.info(format!("Added {}.", m.id));
             }
             Some(false) => {

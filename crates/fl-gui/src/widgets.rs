@@ -126,6 +126,13 @@ impl Browser {
         self.entries.sort_by_key(|(n, d)| (!d, n.to_lowercase()));
     }
 
+    /// The row of entry `name` in the listing.
+    pub fn index_of(&self, name: &std::ffi::OsStr) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|e| *e.0 == *name.to_string_lossy())
+    }
+
     /// Goes to the parent folder; false at the root.
     pub fn up(&mut self) -> bool {
         let moved = self.dir.pop();
