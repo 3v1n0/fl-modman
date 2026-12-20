@@ -48,10 +48,12 @@ pub fn is_within(path: &str, dir: &str) -> bool {
 
 /// Case-insensitive variant of [`is_within`], for lookups the game performs (Windows/Wine).
 pub fn is_within_ci(path: &str, dir: &str) -> bool {
-    dir.is_empty()
-        || (path.len() >= dir.len()
-            && path[..dir.len()].eq_ignore_ascii_case(dir)
-            && (path.len() == dir.len() || path.as_bytes()[dir.len()] == b'/'))
+    // Bytes, not chars: `dir.len()` can fall inside a multi-byte char of `path`.
+    let (p, d) = (path.as_bytes(), dir.as_bytes());
+    d.is_empty()
+        || (p.len() >= d.len()
+            && p[..d.len()].eq_ignore_ascii_case(d)
+            && p.get(d.len()).is_none_or(|&b| b == b'/'))
 }
 
 /// Matches a `/`-separated path against a glob whose `*` and `?` match within one segment.
@@ -106,6 +108,14 @@ mod tests {
         assert!(is_within("x", ""));
         assert!(is_within_ci("SiderAddons/LiveCpk/x", "SiderAddons/livecpk"));
         assert!(!is_within_ci("SiderAddons/livecpkx", "SiderAddons/livecpk"));
+    }
+
+    #[test]
+    fn within_ci_compares_bytes_not_chars() {
+        // `livecpk/ab` ends inside the two bytes of `é`: no char boundary to slice at.
+        assert!(!is_within_ci("livecpk/aé/x", "livecpk/ab"));
+        assert!(!is_within_ci("livecpk/é", "livecpk/a"));
+        assert!(is_within_ci("Livecpk/Aé/x", "livecpk/aé"));
     }
 
     #[test]

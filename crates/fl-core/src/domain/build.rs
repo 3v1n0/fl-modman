@@ -328,9 +328,14 @@ fn shadows(
             continue;
         };
         for (ri, dir) in dirs.iter().enumerate() {
-            if p.len() > dir.len() && paths::is_within_ci(p, dir) {
-                let q = p[dir.len() + 1..].to_ascii_lowercase();
-                layers.entry(q).or_default().push((ri, m));
+            let below = p
+                .get(dir.len() + 1..)
+                .filter(|_| paths::is_within_ci(p, dir));
+            if let Some(q) = below.filter(|q| !q.is_empty()) {
+                layers
+                    .entry(q.to_ascii_lowercase())
+                    .or_default()
+                    .push((ri, m));
             }
         }
     }
