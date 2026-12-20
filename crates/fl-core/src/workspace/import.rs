@@ -37,6 +37,8 @@ pub struct Imported {
     pub kind: Kind,
     /// Tree paths the mod puts.
     pub files: Vec<String>,
+    /// The `map_teams` rows the mod adds (a stadium's team and slot).
+    pub map_teams: Vec<String>,
     /// Conflicts with the enabled mods; the new mod is the lowest, so it wins.
     pub conflicts: Vec<Conflict>,
 }
@@ -198,11 +200,13 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     ws.state.mods.push(id.clone());
     ws.save()?;
     let (files, root) = (pkgs[&id].puts.keys().cloned().collect(), rel(&top, &dir));
+    let map_teams = pkgs[&id].manifest.map_teams.clone();
     Ok(Imported {
         id,
         root,
         kind,
         files,
+        map_teams,
         conflicts,
     })
 }

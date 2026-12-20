@@ -152,7 +152,8 @@ fl-modman check                           # placed files by content, the rest by
 fl-modman check --full                    # read every game file (slow)
 ```
 
-Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]`.
+Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]`. Without a slot, fl-modman takes the
+one the stadium's own `bg/stNNN` folders use, then the team's current stadium.
 All commands: `fl-modman --help` and [docs/engine.md](docs/engine.md).
 
 Mods you installed by hand before `init` stay in place, but fl-modman does not manage them.

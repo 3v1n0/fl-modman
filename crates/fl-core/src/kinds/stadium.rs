@@ -29,13 +29,15 @@ impl ModKind for Stadium {
     }
 }
 
-/// `team, slot, name, folder`; the slot defaults to the team's row in the base.
+/// `team, slot, name, folder`; without `--team id,slot` the slot is the one the mod's own
+/// `bg/stNNN` folders use, else the team's row in the base.
 fn row(root: &Root) -> Result<String> {
     let team = root.team.ok_or(Error::NeedsTeam)?;
     let (id, slot) = team.split_once(',').unwrap_or((team, ""));
     let rows = root.base.docs.get(&root.t.map_teams);
     let rows = rows.map(|d| MapTeams::parse(&d.text).rows()).unwrap_or_default();
     let slot = match (slot.trim(), rows.into_iter().find(|r| r.key == normalize_key(id))) {
+        ("", _) if let Some(s) = bg_slot(root.files) => s,
         ("", Some(r)) => r.fields[1].clone(),
         ("", None) => {
             return Err(input(format!(
@@ -45,4 +47,24 @@ fn row(root: &Root) -> Result<String> {
         (s, _) => s.into(),
     };
     Ok(format!("{}, {slot}, {n}, {n}", id.trim(), n = root.name))
+}
+
+/// The most frequent `NNN` of a `bg/stNNN/` folder in the payload (the lowest on a tie): the
+/// stadium slot the mod's models are built for (`model/bg/st009/...`).
+fn bg_slot(files: &[String]) -> Option<String> {
+    fn slot(s: &str) -> Option<&str> {
+        let st = s.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("st"));
+        let n = s.get(2..).filter(|d| d.len() == 3 && d.bytes().all(|b| b.is_ascii_digit()));
+        n.filter(|_| st)
+    }
+    let mut count = std::collections::BTreeMap::new();
+    for f in files {
+        let parts: Vec<&str> = f.split('/').collect();
+        // windows(3): `stNNN` must be a folder, not the file name.
+        let hit = parts.windows(3).find_map(|w| slot(w[1]).filter(|_| w[0].eq_ignore_ascii_case("bg")));
+        if let Some(n) = hit {
+            *count.entry(n.to_string()).or_insert(0) += 1;
+        }
+    }
+    count.into_iter().rev().max_by_key(|c| c.1).map(|c| c.0)
 }

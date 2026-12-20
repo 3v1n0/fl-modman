@@ -46,7 +46,8 @@ enum Cmd {
         src: PathBuf,
         #[arg(long = "type")]
         kind: Option<Kind>,
-        /// Stadium team: <id>[,<slot>]
+        /// Stadium team: <id>[,<slot>]; the slot defaults to the mod's bg/stNNN folders, then the
+        /// team's row in map_teams.txt
         #[arg(long)]
         team: Option<String>,
         /// Mod root, relative to the archive.
@@ -174,6 +175,9 @@ fn run(cli: Cli) -> Result<()> {
             let (id, kind, root, n) = (&m.id, m.kind, &m.root, m.files.len());
             println!("imported {id} ({kind:?}, root {root}): {n} file(s), enabled last");
             m.files.iter().take(10).for_each(|f| println!("  + {f}"));
+            m.map_teams
+                .iter()
+                .for_each(|r| println!("  map_teams: {r}"));
             for c in &m.conflicts {
                 println!("  ! {c} (e.g. {})", c.items[0]);
             }

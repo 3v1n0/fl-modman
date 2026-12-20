@@ -123,6 +123,40 @@ fn stadium_slot_comes_from_the_base_row_or_must_be_given() {
 }
 
 #[test]
+fn stadium_slot_comes_from_the_mods_bg_folders_first() {
+    let (_, mut ws) = lab("imp-stadium-bg");
+    let src = fresh("imp-stadium-bg-src");
+    let tama = src.join("tama");
+    write_files(
+        &tama,
+        &[
+            ("Lawson Tama/stadium.fpk", "s"),
+            ("Lawson Tama/Asset/model/bg/st009/a/a.fmdl", "a"),
+            ("Lawson Tama/Asset/model/bg/st009/b/b.ftex", "b"),
+            ("Lawson Tama/Asset/model/bg/ST009/c.fmdl", "c"),
+            ("Lawson Tama/Asset/model/bg/st001/d.fmdl", "d"),
+            ("Lawson Tama/Asset/model/bg/st002/e.fmdl", "e"),
+            ("Lawson Tama/common/st003/not-bg.dds", "f"),
+        ],
+    );
+    // Team 103's base row says slot 004; the mod is built on 009.
+    import_dir(&mut ws, &tama, Some("103"));
+    let rows = &ws.packages().unwrap()["tama"].manifest.map_teams;
+    assert_eq!(rows, &["103, 009, Lawson Tama, Lawson Tama"]);
+    // A team without a base row needs no slot either, and --team id,slot still wins.
+    ws.state.disabled.insert("tama".into());
+    ws.remove("tama").unwrap();
+    import_dir(&mut ws, &tama, Some("999"));
+    let rows = &ws.packages().unwrap()["tama"].manifest.map_teams;
+    assert_eq!(rows, &["999, 009, Lawson Tama, Lawson Tama"]);
+    ws.state.disabled.insert("tama".into());
+    ws.remove("tama").unwrap();
+    import_dir(&mut ws, &tama, Some("103,001"));
+    let rows = &ws.packages().unwrap()["tama"].manifest.map_teams;
+    assert_eq!(rows, &["103, 001, Lawson Tama, Lawson Tama"]);
+}
+
+#[test]
 fn an_ambiguous_archive_lists_candidates_and_takes_a_root() {
     let (_, mut ws) = lab("imp-ambiguous");
     let src = fresh("imp-ambiguous-src").join("pack");

@@ -256,4 +256,18 @@ fn import_with_a_catalog_manifest_and_a_misplaced_team() {
     );
     let dir = root.join("Games/fl-modman/mods/boot-root");
     assert_eq!(fs::read_to_string(dir.join("mod.toml")).unwrap(), toml);
+
+    // A stadium's inferred slot is shown.
+    let tama = root.join("src/Tama");
+    fs::create_dir_all(tama.join("Tama/Asset/model/bg/st009/a")).unwrap();
+    fs::write(tama.join("Tama/stadium.fpk"), "s").unwrap();
+    fs::write(tama.join("Tama/Asset/model/bg/st009/a/a.fmdl"), "a").unwrap();
+    let (ok, out) = fl(
+        &root,
+        &["-w", ws, "import", tama.to_str().unwrap(), "--team", "103"],
+    );
+    assert!(
+        ok && out.contains("map_teams: 103, 009, Tama, Tama"),
+        "{out}"
+    );
 }
