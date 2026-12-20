@@ -39,8 +39,8 @@ fl-modman settings get | settings set key=value ...
 fl-modman doctor                         # Proton launch options (never edits Steam files)
 ```
 
-**Import.** zip, 7z and rar in process (rar with `rars`, RAR 1.5 to 7); a password-protected rar is
-refused with a message; a rar `rars` cannot read falls back to the first of `7z`, `7zz`, `unrar`,
+**Import.** zip, 7z and rar in process (rar with `rars`, RAR 1.5 to 7); a password-protected rar or 7z
+(also with encrypted headers) is refused with a message and no tool is tried; a rar `rars` cannot read falls back to the first of `7z`, `7zz`, `unrar`,
 `bsdtar` that succeeds (never prompting for a password, stdin closed). Root detection
 descends single wrapper folders, ignores readme/image files, and stops at the first level that looks like one of the
 five types (Q7), case-insensitively, the most confident kind winning: `download/*.cpk` names present in the base →

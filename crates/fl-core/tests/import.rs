@@ -206,6 +206,25 @@ fn a_rar_with_a_password_says_so() {
     assert!(!ws.dir.join("staging/archive").exists());
 }
 
+/// `password.7z` and `password-header.7z` hold `Mod/common/c.dds`, made with
+/// `7z a -pfl27 [-mhe=on]`: AES with plain and with encrypted headers.
+#[test]
+fn a_7z_with_a_password_says_so() {
+    let (_, mut ws) = lab("imp-7z-pw");
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    for name in ["password.7z", "password-header.7z"] {
+        let err = import(&mut ws, &data.join(name), Options::default())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("the archive has a password: extract it with 7-Zip or WinRAR"),
+            "{name}: {err}"
+        );
+        assert!(!ws.dir.join("staging/archive").exists());
+    }
+}
+
 #[test]
 fn zip_and_7z_archives_are_extracted() {
     let (_, mut ws) = lab("imp-archives");

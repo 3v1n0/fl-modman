@@ -81,6 +81,10 @@ pub(crate) fn unpack_rar(src: &Path, to: &Path) -> RarOutcome {
     }
 }
 
+/// No tool opens an encrypted archive without the password, so none is tried.
+const PASSWORD: &str =
+    "the archive has a password: extract it with 7-Zip or WinRAR, then add the folder";
+
 /// zip, 7z and rar in process; a rar `rars` cannot read, and anything else, with the first of `7z`, `7zz`, `unrar`, `bsdtar`
 /// (on Windows also 7-Zip's default install path and the system `tar`, which is bsdtar) that
 /// succeeds. 7-Zip skips symlink entries (`-snl-`).
@@ -94,17 +98,17 @@ fn unpack(src: &Path, to: &Path) -> Result<()> {
             return zip.map_err(|e| fail(e.to_string()));
         }
         "7z" => {
-            return sevenz_rust2::decompress_file(src, to).map_err(|e| fail(e.to_string()));
+            use sevenz_rust2::Error as E;
+            return sevenz_rust2::decompress_file(src, to).map_err(|e| match e {
+                // Built without AES: an encrypted 7z (data or headers) names its AES coder.
+                E::UnsupportedCompressionMethod(m) if m == "AES256_SHA256" => fail(PASSWORD.into()),
+                E::PasswordRequired | E::MaybeBadPassword(_) => fail(PASSWORD.into()),
+                e => fail(e.to_string()),
+            });
         }
         "rar" => match unpack_rar(src, to) {
             RarOutcome::Done => return Ok(()),
-            RarOutcome::Password => {
-                return Err(fail(
-                    "the archive has a password: extract it with 7-Zip or WinRAR, then add the \
-                     folder"
-                        .into(),
-                ));
-            }
+            RarOutcome::Password => return Err(fail(PASSWORD.into())),
             // A RAR rars cannot read yet: the system's tools below get a try.
             RarOutcome::Failed(e) => errors.push(format!("rars: {e}")),
         },
