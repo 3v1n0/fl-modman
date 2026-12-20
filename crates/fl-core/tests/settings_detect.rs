@@ -190,6 +190,32 @@ fn update_writes_both_files() {
 }
 
 #[test]
+fn a_missing_settings_dat_is_a_state_not_an_error() {
+    // The game keeps 2027/save/GRAPHICS000000; settings.dat appears once Settings.exe ran.
+    let dir = fresh("settings-missing");
+    let gfx_file = dir.join(graphics::FILE);
+    fs::create_dir_all(gfx_file.parent().unwrap()).unwrap();
+    fs::write(&gfx_file, gfx()).unwrap();
+    assert_eq!(settings::read_dat(&dir).unwrap(), None);
+    assert!(settings::DAT_HINT.contains("Settings.exe"));
+    // The rendering options still save; a settings.dat key says how to get the file.
+    assert_eq!(
+        settings::update(&dir, &dir, &["grass=high".into()])
+            .unwrap()
+            .len(),
+        1
+    );
+    let err = settings::update(&dir, &dir, &["hdr=on".into()])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(settings::DAT_HINT), "{err}");
+    fs::write(dir.join("settings.dat"), synthetic()).unwrap();
+    assert_eq!(settings::read_dat(&dir).unwrap(), Some(synthetic()));
+    fs::write(dir.join("settings.dat"), b"WECX").unwrap();
+    assert!(settings::read_dat(&dir).is_err());
+}
+
+#[test]
 fn detect_finds_games_and_prefixes() {
     let home = fresh("detect-home");
     let spgame = "drive_c/users/steamuser/Documents/SPGAME/Football Life/settings.dat";

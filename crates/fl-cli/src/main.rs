@@ -270,9 +270,14 @@ fn run(cli: Cli) -> Result<()> {
             let docs = settings::fl_docs(prefix)
                 .ok_or_else(|| input("no SPGAME/Football Life in the prefix"))?;
             if action == "get" {
-                let b = read(&docs.join("settings.dat"))?;
-                settings::check(&b)?;
-                let mut kv = settings::get(&b);
+                let mut kv = match settings::read_dat(&docs)? {
+                    Some(b) => settings::get(&b),
+                    None => {
+                        let dat = docs.join("settings.dat");
+                        eprintln!("no {}: {}", dat.display(), settings::DAT_HINT);
+                        Vec::new()
+                    }
+                };
                 let gfx = docs.join(graphics::FILE);
                 match gfx.exists() {
                     true => {

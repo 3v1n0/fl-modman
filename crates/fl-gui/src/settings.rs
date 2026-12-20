@@ -50,6 +50,8 @@ pub struct Settings {
     /// `GRAPHICS000000` as read and as edited.
     gfx: Option<(Vec<u8>, Vec<u8>)>,
     render: Vec<Row>,
+    /// The game folder has no `settings.dat` yet.
+    missing: bool,
 }
 
 /// The choices of a field, with the current value added when it is not one of them.
@@ -82,13 +84,11 @@ pub fn load(app: &mut App) {
         app.settings.doctor = Some(overrides_set(&home()));
     }
     let prefix = app.ws.as_ref().and_then(|w| w.state.prefix.clone());
-    let file = prefix
-        .and_then(|p| settings::fl_docs(&p))
-        .map(|d| d.join("settings.dat"));
-    let (mut rows, mut port) = (Vec::new(), None);
-    let bytes = file.as_ref().map(std::fs::read);
-    match bytes {
-        Some(Ok(b)) if settings::check(&b).is_ok() => {
+    let docs = prefix.and_then(|p| settings::fl_docs(&p));
+    let file = docs.as_ref().map(|d| d.join("settings.dat"));
+    let (mut rows, mut port, mut missing) = (Vec::new(), None, false);
+    match docs.as_deref().map(settings::read_dat) {
+        Some(Ok(Some(b))) => {
             let values = settings::get(&b);
             for (key, label, card) in FIELDS {
                 let Some((_, value)) = values.iter().find(|v| v.0 == key) else {
@@ -111,7 +111,11 @@ pub fn load(app: &mut App) {
                 });
             }
         }
-        Some(Ok(_)) => app.error("settings.dat is not a FL27 settings file (no WECF magic)."),
+        // Not written yet (the game writes it once Settings.exe ran): said on the screen.
+        Some(Ok(None)) => missing = true,
+        Some(Err(fl_core::Error::Io { source, .. })) => {
+            app.error(format!("settings.dat: {source}"))
+        }
         Some(Err(e)) => app.error(format!("settings.dat: {e}")),
         None => {}
     }
@@ -127,6 +131,7 @@ pub fn load(app: &mut App) {
         .filter(|b| graphics::check(b).is_ok())
         .map(|b| (b.clone(), b));
     (s.file, s.rows, s.port, s.render) = (file, rows, port, render_rows(&s.gfx));
+    s.missing = missing;
 }
 
 /// The rendering rows from the edited copy, marked against the file as read.
@@ -247,7 +252,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 crate::theme::save_background(*bg);
             }
         });
-        if s.rows.is_empty() {
+        if s.missing {
+            ui::card(ui, "No settings.dat yet", |ui| {
+                let hint = settings::DAT_HINT;
+                ui.add(Label::new(format!("The game has no settings.dat yet: {hint}.")).wrap());
+            });
+        } else if s.rows.is_empty() {
             ui.weak("No settings.dat: the workspace has no Wine prefix, or the game never ran.");
         }
         let cards = CARDS
@@ -290,7 +300,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     });
     let n = changes(s).len();
     let (save, mut pressed) = (format!("Save ({n} change(s))"), None);
-    if !s.rows.is_empty() {
+    // The rendering options save without settings.dat.
+    if !s.rows.is_empty() || s.gfx.is_some() {
         pressed = split.actions(ui, &mut app.nav, &["Revert", &save]);
     }
     if pressed == Some(0) {

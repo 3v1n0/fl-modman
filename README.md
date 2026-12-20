@@ -76,7 +76,9 @@ information and fails only on files fl-modman placed or the exe.
 <img src="media/settings.webp" width="100%" alt="Game settings: the Look card (palette and background), then the game display settings: resolution 1280x720, fullscreen on, HDR off">
 
 Resolution, fullscreen, HDR, frame rates and the rendering options, edited straight in the game's
-`settings.dat`, so you don't need the Windows settings tool under Proton. A backup is made first.
+`settings.dat`, so you don't need the Windows settings tool under Proton. A backup is made first. A fresh install
+has no `settings.dat` until the game's Settings.exe runs once (or a match is started); the screen says so and still
+shows the rendering options.
 
 ## Storage
 

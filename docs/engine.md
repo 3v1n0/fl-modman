@@ -104,7 +104,10 @@ render_scale=50..100 texture_filtering ambient_occlusion surroundings grass spec
 shadows lens effects goal_nets=low|high depth_of_field motion_blur bloom postprocessing cloth=on|off`. Like the game, a preset writes
 its whole row and any other field sets `custom`; bytes 0–2 are never written. `get` prints settings.dat keys, then
 these (or says the file is missing: the game writes it once its rendering menu was opened); `set` takes keys of both,
-checks every pair before writing either file, and refuses render keys while the file is missing.
+checks every pair before writing either file, and refuses render keys while the file is missing. A missing
+`settings.dat` (the game writes it the first time its Settings.exe runs, or once a match was started) is not an
+error: `get` says so and prints the rendering options, `set` still writes render keys and refuses only
+`settings.dat` keys, and the GUI's Game settings explains it in place of the fields.
 
 **Usage.** `Workspace::usage` (`workspace/usage.rs`) walks the workspace with `symlink_metadata` only: no hashing,
 symlinks never followed. Per mod: files and bytes under `mods/<id>/`, and **shared** bytes: a payload file whose

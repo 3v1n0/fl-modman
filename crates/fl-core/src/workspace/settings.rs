@@ -49,8 +49,9 @@ pub fn update(docs: &Path, backup_dir: &Path, pairs: &[String]) -> Result<Vec<Pa
         let (file, b) = &mut files[usize::from(gfx)];
         if b.is_none() {
             let bytes = fs::read(&*file).map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound if gfx => {
-                    input(format!("no {}: {GFX_HINT}", file.display()))
+                std::io::ErrorKind::NotFound => {
+                    let hint = if gfx { GFX_HINT } else { DAT_HINT };
+                    input(format!("no {}: {hint}", file.display()))
                 }
                 _ => io(&*file)(e),
             })?;
@@ -82,6 +83,20 @@ pub fn update(docs: &Path, backup_dir: &Path, pairs: &[String]) -> Result<Vec<Pa
     }
     Ok(baks)
 }
+
+/// `settings.dat` under `docs`, checked: None while the game has not written it yet.
+pub fn read_dat(docs: &Path) -> Result<Option<Vec<u8>>> {
+    let file = docs.join("settings.dat");
+    match fs::read(&file) {
+        Ok(b) => settings_dat::check(&b).map(|()| Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io(&file)(e)),
+    }
+}
+
+/// Why `settings.dat` can be missing.
+pub const DAT_HINT: &str =
+    "the game writes it the first time its Settings.exe runs, or once a match was started";
 
 /// Why the rendering options file can be missing.
 pub const GFX_HINT: &str = "open the in-game rendering options menu once (the game writes it then)";
