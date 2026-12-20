@@ -71,6 +71,41 @@ fn apply_disable_all_and_rollback_round_trip() {
     assert_eq!(apply(&mut ws).unwrap(), Some(4), "nothing drifted");
 }
 
+#[test]
+fn a_put_in_another_case_keeps_and_restores_the_base_file() {
+    let (game, mut ws) = lab("ws-case");
+    ws.t.case_insensitive = true; // the game on a Windows filesystem
+    let day0 = tree(&game);
+    let src = fresh("ws-case-src");
+    write_files(&src.join("Dll"), &[("x.dll", "mod dll")]);
+    let toml = src.join("mod.toml");
+    fs::write(
+        &toml,
+        "[[put]]\nfrom = \"game/x.dll\"\nto = \"@sider/Sider.DLL\"\n",
+    )
+    .unwrap();
+    let opt = Options {
+        manifest: Some(&toml),
+        ..Options::default()
+    };
+    import(&mut ws, &src.join("Dll"), opt).unwrap();
+
+    apply(&mut ws).unwrap();
+    let dll = "SiderAddons/sider.dll";
+    let now = tree(&game);
+    assert_eq!(
+        now[dll], b"mod dll",
+        "the put lands on the base file's spelling"
+    );
+    assert!(!now.contains_key("SiderAddons/Sider.DLL"));
+    let kept = fs::read(ws.dir.join("originals").join(dll)).unwrap();
+    assert_eq!(kept, day0[dll], "the base file is kept for undo");
+
+    ws.state.disabled = ws.state.mods.iter().cloned().collect();
+    apply(&mut ws).unwrap();
+    assert_eq!(tree(&game), day0, "disabling restores the base file");
+}
+
 #[cfg(unix)] // inode check; the Windows hardlink path is checked on a device
 #[test]
 fn heavy_assets_are_hardlinked_and_text_is_copied() {

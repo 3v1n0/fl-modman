@@ -28,6 +28,14 @@ pub struct Target {
     /// Top-level folders of livecpk content, for import root detection.
     pub livecpk_dirs: Vec<String>,
     pub roots: BTreeMap<String, String>,
+    /// The game tree is on a case-insensitive filesystem (Windows): `A.dll` and `a.dll` are one
+    /// file there, so put paths take the base's spelling. Linux keeps them apart.
+    #[serde(skip, default = "on_windows")]
+    pub case_insensitive: bool,
+}
+
+fn on_windows() -> bool {
+    cfg!(windows)
 }
 
 impl Target {
@@ -51,9 +59,10 @@ impl Target {
         ))
     }
 
-    /// The managed documents; mods edit them through `cpk_root`, `lua_module`, `map_teams`.
+    /// The managed documents, in any case (Sider and the game find them so under Wine and
+    /// Windows); mods edit them through `cpk_root`, `lua_module`, `map_teams`.
     pub fn is_doc(&self, rel: &str) -> bool {
-        rel == self.sider_ini || rel == self.map_teams
+        rel.eq_ignore_ascii_case(&self.sider_ini) || rel.eq_ignore_ascii_case(&self.map_teams)
     }
 
     pub fn is_user_path(&self, rel: &str) -> bool {

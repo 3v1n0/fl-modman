@@ -167,6 +167,10 @@ fn manifest_errors() {
             "[[put]]\nfrom = \"f\"\nto = \"@sider/sider.ini\"\n",
         ),
         (
+            "doc put in another case",
+            "[[put]]\nfrom = \"f\"\nto = \"@sider/Sider.ini\"\n",
+        ),
+        (
             "user put",
             "[[put]]\nfrom = \"f\"\nto = \"@sider/sider.log\"\n",
         ),

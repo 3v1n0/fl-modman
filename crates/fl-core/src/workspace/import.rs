@@ -14,7 +14,7 @@ use crate::base::Snapshot;
 use crate::build::{Conflict, build};
 use crate::error::{Error, Result, input, io};
 use crate::kinds::{self, JUNK, Kind, Listing, Root};
-use crate::manifest::{FILE_NAME, Manifest, Package};
+use crate::manifest::{FILE_NAME, Manifest, Package, fold_case};
 use crate::paths::{self, ext};
 use crate::target::Target;
 
@@ -249,6 +249,9 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     write_index(&out)?;
     let mut pkgs = ws.packages()?;
     pkgs.insert(id.clone(), Package::load(&out, &ws.t)?);
+    if ws.t.case_insensitive {
+        fold_case(&mut pkgs, &base.files);
+    }
     let list: Vec<String> = ws.enabled().into_iter().chain([id.clone()]).collect();
     let conflicts = build(&ws.t, base, &pkgs, &list)?.conflicts.into_iter();
     let conflicts = conflicts

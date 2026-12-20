@@ -9,7 +9,7 @@ use crate::adapters::fs::{place, write_atomic, write_toml};
 use crate::base::{Snapshot, TreeManifest};
 use crate::build::{Desired, build};
 use crate::error::{Error, Result, input, io};
-use crate::manifest::Package;
+use crate::manifest::{Package, fold_case};
 use crate::plan::{Op, Plan, plan};
 
 /// A mod list planned against the disk, and the paths that drifted from the expected tree.
@@ -36,7 +36,10 @@ impl Workspace {
         crate::lap("start");
         let mut base = self.base()?;
         crate::lap("base");
-        let pkgs = self.packages()?;
+        let mut pkgs = self.packages()?;
+        if self.t.case_insensitive {
+            fold_case(&mut pkgs, &base.files);
+        }
         crate::lap("packages");
         let desired = build(&self.t, &base, &pkgs, list)?;
         crate::lap("build");

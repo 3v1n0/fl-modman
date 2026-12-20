@@ -179,6 +179,22 @@ pub fn ini_key(value: &str) -> String {
     value.trim().replace('/', "\\").to_ascii_lowercase()
 }
 
+/// On a case-insensitive filesystem `A.dll` and `a.dll` are one file: every put takes the
+/// spelling the base uses, else the first package (by id) that puts it, so build, plan and
+/// apply see one path, the base file is kept before it is replaced and put back after.
+pub fn fold_case(pkgs: &mut BTreeMap<String, Package>, base: &TreeManifest) {
+    let mut seen: BTreeMap<String, String> = base
+        .keys()
+        .map(|k| (k.to_ascii_lowercase(), k.clone()))
+        .collect();
+    for p in pkgs.values_mut() {
+        p.puts = std::mem::take(&mut p.puts)
+            .into_iter()
+            .map(|(k, f)| (seen.entry(k.to_ascii_lowercase()).or_insert(k).clone(), f))
+            .collect();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;

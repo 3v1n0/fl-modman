@@ -176,7 +176,8 @@ fn files(
     let mut out: BTreeMap<String, Provided> = base
         .files
         .iter()
-        .filter(|(p, _)| !t.is_doc(p))
+        // Exact names: on Linux a case variant of a document is a file of its own.
+        .filter(|(p, _)| **p != t.sider_ini && **p != t.map_teams)
         .map(|(p, h)| {
             let f = Provided {
                 hash: h.clone(),
