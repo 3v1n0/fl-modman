@@ -502,3 +502,39 @@ fn a_single_candidate_root_is_used_even_beside_other_entries() {
     assert_eq!(format!("{:?}", m.kind), "Lua");
     assert_eq!(m.files.len(), 2, "{:?}", m.files);
 }
+
+#[test]
+fn an_archive_with_no_mod_content_says_so_and_lists_what_it_saw() {
+    let (_, mut ws) = lab("imp-none");
+    let src = fresh("imp-none-src").join("Setup pack");
+    write_files(
+        &src,
+        &[
+            ("Pack/Setup.exe", "x"),
+            ("Pack/Extras/notes.dat", "y"),
+            ("Pack/readme.txt", ""),
+        ],
+    );
+    let err = import(&mut ws, &src, Options::default())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("no mod content recognised"), "{err}");
+    assert!(
+        err.contains("Pack/Extras/") && err.contains("Pack/Setup.exe"),
+        "{err}"
+    );
+    assert!(!err.contains("candidates"), "{err}");
+    assert!(
+        err.contains("--type livecpk|lua|stadium|download|loose")
+            && err.contains("catalog/EXCLUDED.md"),
+        "{err}"
+    );
+    // --type alone then takes the folder the wrappers led to.
+    let lua = Options {
+        kind: Some("lua".parse().unwrap()),
+        ..Default::default()
+    };
+    let m = import(&mut ws, &src, lua).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.root, "Pack");
+}

@@ -50,7 +50,7 @@ download; `.lua` files → lua module (every top-level `.lua` becomes a `lua.mod
 folders next to a Stadium Server `AddOn/` → stadium (needs `--team`, an id or a team name from the base rows' `# Name`
 comments; the slot defaults to the most frequent `bg/stNNN/`
 folder in the mod, e.g. `model/bg/st009/`, then to the team's base `map_teams` row; import prints the row); a livecpk top folder (`targets/fl27.toml` `livecpk_dirs`) → livecpk; a `.dll`/`.asi` or a file named like a
-game-root file → loose. Otherwise it searches up to four levels down: one candidate root is used (the output names it), several fail with the candidates for `--root`. `--root` given more than once imports
+game-root file → loose. Otherwise it searches up to four levels down: one candidate root is used (the output names it), several fail with the candidates for `--root`, and none fails with the entries it saw (the first 8) and a pointer to `--type` and `catalog/EXCLUDED.md`; `--type` without `--root` then takes the folder the wrapper folders lead to. `--root` given more than once imports
 roots that do not overlap as one mod (e.g. `eFutsal/livecpk/efutsal` + `eFutsal/modules`): each root is laid out by its
 own kind and the `mod.toml` holds the union of their `put`, `cpk_root`, `lua_module` and `map_teams`, the shape of the
 catalog's multi-part mods (`catalog/referee-kit-server-2526/mod.toml`); two roots putting the same path are refused. `--team` on anything but a generated

@@ -68,8 +68,10 @@ fn listing<'a>(dir: &Path, base: &'a Snapshot, t: &'a Target) -> Result<Listing<
     })
 }
 
-/// Descends single wrapper folders until a level classifies; else lists the candidates.
-fn find_root(top: &Path, base: &Snapshot, t: &Target) -> Result<PathBuf> {
+/// Descends single wrapper folders until a level classifies; else searches for candidates: one
+/// is the root, several are ambiguous. With none, a given `kind` takes the folder the wrappers led
+/// to; else it is an error that lists what that folder holds.
+fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Result<PathBuf> {
     let mut dir = top.to_path_buf();
     loop {
         let l = listing(&dir, base, t)?;
@@ -81,6 +83,7 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target) -> Result<PathBuf> {
             _ => break,
         }
     }
+    let reached = dir;
     let (mut found, mut todo) = (Vec::new(), vec![(top.to_path_buf(), 0)]);
     while let Some((dir, depth)) = todo.pop() {
         let l = listing(&dir, base, t)?;
@@ -92,11 +95,30 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target) -> Result<PathBuf> {
     }
     // One candidate is the root: the entries that stopped the descent (a screenshots folder, an
     // install guide) are not mod content.
-    if let [(root, _)] = found.as_slice() {
-        return Ok(top.join(root));
+    match (found.as_slice(), kind) {
+        ([(root, _)], _) => return Ok(top.join(root)),
+        ([], Some(_)) => return Ok(reached),
+        ([], None) => return Err(Error::NoModContent(entries(top, &reached)?)),
+        _ => {}
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
     Err(Error::AmbiguousRoot(found))
+}
+
+/// The entries of `dir` (folders with a trailing `/`), relative to `top`: the first 8, sorted.
+fn entries(top: &Path, dir: &Path) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).map_err(io(dir))? {
+        let e = e.map_err(io(dir))?.path();
+        out.push(rel(top, &e) + if e.is_dir() { "/" } else { "" });
+    }
+    out.sort();
+    if out.len() > 8 {
+        let more = out.len() - 8;
+        out.truncate(8);
+        out.push(format!("{more} more"));
+    }
+    Ok(out)
 }
 
 /// `dir` relative to `top`, with `/` between parts on every OS ("." for `top` itself).
@@ -175,7 +197,7 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     };
     let base = ws.base()?;
     let dirs = match opt.roots {
-        [] => vec![find_root(&top, &base, &ws.t)?],
+        [] => vec![find_root(&top, &base, &ws.t, opt.kind)?],
         roots => roots
             .iter()
             .map(|r| paths::normalize(r).map(|r| top.join(r)))
