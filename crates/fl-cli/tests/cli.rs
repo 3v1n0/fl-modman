@@ -180,6 +180,30 @@ fn init_import_apply_history_settings() {
     assert!(ok && out.contains(&format!("game   {g}")), "{out}");
 }
 
+#[cfg(not(windows))]
+#[test]
+fn detect_with_a_wine_prefix_hints_init_with_it() {
+    let root = fresh("cli-detect-prefix");
+    let docs = "Games/pfx/drive_c/users/steamuser/Documents/SPGAME/Football Life";
+    fs::create_dir_all(root.join(docs)).unwrap();
+    let (ok, out) = fl(&root, &["detect"]);
+    assert!(
+        ok && out.contains("prefix ")
+            && out.ends_with("pick one: fl-modman init <game-dir> --prefix <prefix>\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn detect_without_a_prefix_hints_init_without_one() {
+    let root = fresh("cli-detect-no-prefix");
+    let (ok, out) = fl(&root, &["detect"]);
+    assert!(
+        ok && out.ends_with("pick one: fl-modman init <game-dir>\n"),
+        "{out}"
+    );
+}
+
 #[test]
 fn import_with_a_catalog_manifest_and_a_misplaced_team() {
     let root = fresh("cli-manifest");

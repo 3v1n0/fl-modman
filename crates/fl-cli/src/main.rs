@@ -400,7 +400,11 @@ fn detect_cmd(home: &Path) -> Result<()> {
     for p in &found.prefixes {
         println!("prefix {}   (has SPGAME/Football Life)", p.display());
     }
-    println!("pick one: fl-modman init <game-dir> --prefix <prefix>");
+    // Windows has no Wine prefix: the settings live in Documents.
+    match cfg!(windows) || found.prefixes.is_empty() {
+        true => println!("pick one: fl-modman init <game-dir>"),
+        false => println!("pick one: fl-modman init <game-dir> --prefix <prefix>"),
+    }
     Ok(())
 }
 
