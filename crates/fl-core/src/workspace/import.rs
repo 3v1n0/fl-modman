@@ -90,6 +90,11 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target) -> Result<PathBuf> {
             None => {}
         }
     }
+    // One candidate is the root: the entries that stopped the descent (a screenshots folder, an
+    // install guide) are not mod content.
+    if let [(root, _)] = found.as_slice() {
+        return Ok(top.join(root));
+    }
     found.sort_by(|a, b| a.0.cmp(&b.0));
     Err(Error::AmbiguousRoot(found))
 }

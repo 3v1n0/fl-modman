@@ -481,3 +481,24 @@ fn an_archive_with_a_symlink_is_refused_and_leaves_nothing() {
         assert!(!ws.dir.join("mods").join(name).exists(), "{name}");
     }
 }
+
+#[test]
+fn a_single_candidate_root_is_used_even_beside_other_entries() {
+    let (_, mut ws) = lab("imp-single");
+    let src = fresh("imp-single-src").join("FirstPerson_v1.7");
+    write_files(
+        &src,
+        &[
+            ("FirstPerson/SiderAddons/modules/FirstPerson.lua", "x"),
+            ("FirstPerson/SiderAddons/modules/FirstPerson.ini", "y"),
+            ("FirstPerson/Screenshots/shot.jpg", ""),
+            ("FirstPerson/Install guide.docx", ""),
+            ("FirstPerson/readme.txt", ""),
+            ("Guide.pdf", ""),
+        ],
+    );
+    let m = import(&mut ws, &src, Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.root, "FirstPerson/SiderAddons/modules");
+    assert_eq!(format!("{:?}", m.kind), "Lua");
+    assert_eq!(m.files.len(), 2, "{:?}", m.files);
+}
