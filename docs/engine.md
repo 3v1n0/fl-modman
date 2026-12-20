@@ -65,7 +65,7 @@ they deploy: every path the last complete generation placed (its `files`, the do
 the base), every path the plan would write, replace or remove, and the exe (its hash guards exe-bound mods). A base file
 no mod placed and the plan leaves alone (a cache, log or add-on file the game rewrites while it runs) is not drift and
 is not put back: apply, rollback, restore and recover leave it as it is, so a match never blocks apply nor costs the
-history. `check` still reports it. A base file without a hash matches while its size and mtime equal the snapshot's
+history. `check` lists it as information. A base file without a hash matches while its size and mtime equal the snapshot's
 (not read); a change to either is drift, as there is no content to compare. A file with a known hash is compared by
 hash through `hashes.json` (a new mtime over the same content is not drift). A base file the plan replaces or removes
 is hashed before apply writes anything, so `originals/` keeps content with a known hash, and one changed since the base
@@ -82,8 +82,10 @@ for changed base files that were never kept (use `accept-drift`).
 last complete generation placed (ignoring `hashes.json`), and compares every other expected game file as drift does (size + mtime; hashed
 through the cache when those moved and a hash is known). `check --full` hashes every expected game file, so it also
 catches a same-size, same-mtime edit of a file with a known hash, and records in the base the hashes it lacked (its
-only write; the base id stays). Both exit non-zero on a mismatch, a base file no mod placed included (there it is
-informational: apply does not block on it); `drift_ignore` files are skipped.
+only write; the base id stays). Both exit non-zero only when a file the last generation placed is missing or
+different, or the exe changed; a base file no mod placed that is missing or changed is listed as information ("changed
+by the game or by hand, not managed by fl-modman") and exits 0, as apply does not block on it; `drift_ignore` files are
+skipped.
 
 **Undo.** `rollback N` re-applies generation N's mods through apply (with the drift check on every path it writes or
 removes) and makes them the list, the other mods disabled. Generations made before an `accept-drift` cannot be rolled back to.

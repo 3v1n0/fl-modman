@@ -67,7 +67,8 @@ its type and adds it at the bottom of the list. Mods with odd layouts take a sma
 files and mod list included. Like Mod Organizer 2 and Vortex, fl-modman watches only the files it
 placed and the files it is about to change: a game update or a hand edit to one of those is detected
 as drift, and fl-modman asks before it touches anything. Files the game rewrites while you play
-(caches, logs) do not block an apply or a rollback; `fl-modman check` still lists them.
+(caches, logs) do not block an apply or a rollback; `fl-modman check` lists them as
+information and fails only on files fl-modman placed or the exe.
 
 ## Game settings
 

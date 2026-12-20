@@ -109,7 +109,8 @@ enum Cmd {
         pairs: Vec<String>,
     },
     /// Rehash every mod payload and every file fl-modman placed in the game; compare the other
-    /// game files by size and mtime. Reports what differs.
+    /// game files by size and mtime. Fails only on files fl-modman placed or the exe; other
+    /// changed base files are listed as information.
     Check {
         /// Hash every game file and compare its content (slow; records the base hashes it lacked).
         #[arg(long)]
@@ -225,9 +226,17 @@ fn run(cli: Cli) -> Result<()> {
             bad.iter().for_each(|b| println!("  ! {b}"));
             let m = ws.state.mods.len();
             println!("{m} mod(s), {n} file(s) hashed, {} mismatch(es)", bad.len());
-            let (g, game) = ws.check_game(full)?;
+            let (g, game, info) = ws.check_game(full)?;
             game.iter().for_each(|b| println!("  ! {b}"));
             println!("{g} game file(s) checked, {} mismatch(es)", game.len());
+            if !info.is_empty() {
+                println!(
+                    "{} base file(s) changed by the game or by hand, not managed by fl-modman \
+                     (apply leaves them):",
+                    info.len()
+                );
+                info.iter().for_each(|b| println!("  - {b}"));
+            }
             if !bad.is_empty() {
                 return Err(input(
                     "mod payloads differ from their index; re-import them",
@@ -235,9 +244,8 @@ fn run(cli: Cli) -> Result<()> {
             }
             if !game.is_empty() {
                 return Err(input(
-                    "game files differ from what fl-modman expects: `restore` puts back what \
-                     it placed, `accept-drift` takes the changes to it; a base file no mod \
-                     placed (a cache the game rewrites) does not block apply",
+                    "files fl-modman placed (or the exe) differ: `restore` puts back what \
+                     it placed, `accept-drift` takes the changes to it",
                 ));
             }
         }

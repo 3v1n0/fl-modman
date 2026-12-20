@@ -124,8 +124,9 @@ fn a_base_file_whose_size_or_mtime_moved_is_drift() {
     set_mtime(&dt, mtime(&dt) + Duration::from_secs(60));
     apply(&mut ws).unwrap();
     assert_eq!(fs::read(&dt).unwrap(), vec![b'x'; len]);
-    let (_, bad) = ws.check_game(false).unwrap();
-    assert_eq!(bad, ["Data/dt41_eng_all.cpk: content changed"]);
+    let (_, bad, info) = ws.check_game(false).unwrap();
+    assert_eq!(bad, Vec::<String>::new());
+    assert_eq!(info, ["Data/dt41_eng_all.cpk: content changed"]);
 
     // A base file with a known hash whose mtime moved is hashed to confirm: not drift.
     for p in [game.join(MAP_TEAMS), dt] {
@@ -186,8 +187,8 @@ fn check_hashes_placed_files_and_check_full_hashes_everything() {
     edit_in_place(&ini, &bytes);
     assert_eq!(ws.check_game(false).unwrap().1, Vec::<String>::new());
     assert!(!ws.base().unwrap().files["Data/dt41_eng_all.cpk"].known());
-    let bad = ws.check_game(true).unwrap().1;
-    assert_eq!(bad, [format!("{MAP_TEAMS}: content changed")]);
+    let info = ws.check_game(true).unwrap().2;
+    assert_eq!(info, [format!("{MAP_TEAMS}: content changed")]);
     edit_in_place(&ini, &old);
     // --full also records the hashes the base did not have (runtime-rewritten files aside).
     let base = ws.base().unwrap();
@@ -198,10 +199,10 @@ fn check_hashes_placed_files_and_check_full_hashes_everything() {
     // A missing base file and a base file whose size moved.
     fs::remove_file(game.join("Data/dt41_eng_all.cpk")).unwrap();
     fs::write(game.join("SiderAddons/sider.dll"), "bigger than before").unwrap();
-    let mut bad = ws.check_game(false).unwrap().1;
-    bad.sort();
+    let mut info = ws.check_game(false).unwrap().2;
+    info.sort();
     assert_eq!(
-        bad,
+        info,
         [
             "Data/dt41_eng_all.cpk: missing",
             "SiderAddons/sider.dll: content changed"

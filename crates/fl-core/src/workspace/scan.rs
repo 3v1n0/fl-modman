@@ -136,8 +136,10 @@ impl Workspace {
     /// Compares the game with the expected tree (the base plus the last complete generation):
     /// files fl-modman placed are rehashed, the rest is compared by size and mtime (hashed when
     /// those moved and the hash is known). `full` hashes every file and records in the base the
-    /// hashes it lacked. Returns the number of files checked and one line per mismatch.
-    pub fn check_game(&self, full: bool) -> Result<(usize, Vec<String>)> {
+    /// hashes it lacked. Returns the number of files checked, one line per mismatch on a file
+    /// fl-modman placed or the exe, and one line per other changed base file (the game or the
+    /// user changed it; information only, as apply leaves it).
+    pub fn check_game(&self, full: bool) -> Result<(usize, Vec<String>, Vec<String>)> {
         let mut base = self.base()?;
         let placed = self.last()?.unwrap_or_default().files;
         let mut expected = base.files.clone();
@@ -150,12 +152,15 @@ impl Workspace {
         cache.retain(|p, _| !placed.contains_key(p));
         let (game, paths) = (&self.state.game, expected.keys().map(String::as_str));
         let cur = scan_paths(game, paths, &cache, &lazy(&expected))?.0;
-        let bad = expected.iter().filter_map(|(p, want)| match cur.get(p) {
-            None => Some(format!("{p}: missing")),
-            Some(c) if c.b3 != want.b3 => Some(format!("{p}: content changed")),
+        let lines = expected.iter().filter_map(|(p, want)| match cur.get(p) {
+            None => Some((p, format!("{p}: missing"))),
+            Some(c) if c.b3 != want.b3 => Some((p, format!("{p}: content changed"))),
             Some(_) => None,
         });
-        let bad = bad.collect();
+        let managed = |p: &str| placed.contains_key(p) || p == self.t.exe;
+        let (bad, info): (Vec<_>, Vec<_>) = lines.partition(|(p, _)| managed(p));
+        let bad = bad.into_iter().map(|l| l.1).collect();
+        let info = info.into_iter().map(|l| l.1).collect();
         if full {
             let unread = cur
                 .iter()
@@ -171,7 +176,7 @@ impl Workspace {
                 self.write_base(&base)?;
             }
         }
-        Ok((expected.len(), bad))
+        Ok((expected.len(), bad, info))
     }
 }
 

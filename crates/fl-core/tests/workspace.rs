@@ -306,8 +306,9 @@ fn a_base_file_no_mod_touches_is_not_drift() {
     assert_eq!(fs::read(game.join(FACE)).unwrap(), b"face");
 
     // check still reports the game's own changes (informational there).
-    let (_, bad) = ws.check_game(false).unwrap();
-    assert!(bad.iter().any(|b| b.contains(CACHE)), "{bad:?}");
+    let (_, bad, info) = ws.check_game(false).unwrap();
+    assert!(info.iter().any(|b| b.contains(CACHE)), "{info:?}");
+    assert!(!bad.iter().any(|b| b.contains(CACHE)), "{bad:?}");
 
     // A rollback still checks every path it writes: a base file restored at generation 3 and
     // changed since is drift for a rollback to 1 (which replaces it).

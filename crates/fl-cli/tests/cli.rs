@@ -91,9 +91,16 @@ fn init_import_apply_history_settings() {
     );
     let (gone, away) = (game.join("SiderAddons/sider.dll"), root.join("sider.dll"));
     fs::rename(&gone, &away).unwrap();
+    // A base file no mod placed: information only, exit 0.
     let (ok, out) = fl(&root, &["-w", ws, "check"]);
     assert!(
-        !ok && out.contains("SiderAddons/sider.dll: missing") && out.contains("accept-drift"),
+        ok && out.contains("SiderAddons/sider.dll: missing")
+            && out.contains("not managed by fl-modman"),
+        "{out}"
+    );
+    let (ok, out) = fl(&root, &["-w", ws, "check", "--full"]);
+    assert!(
+        ok && out.contains("SiderAddons/sider.dll: missing"),
         "{out}"
     );
     fs::rename(&away, &gone).unwrap(); // keeps the mtime: unchanged again
@@ -105,10 +112,17 @@ fn init_import_apply_history_settings() {
     );
     let (ok, out) = fl(&root, &["-w", ws, "apply", "--yes"]);
     assert!(ok && out.contains("applied as generation 1"), "{out}");
+    let placed = game.join("SiderAddons/livecpk/Machete/common/c.dds");
+    assert!(placed.is_file());
+    // A file fl-modman placed, missing: check fails.
+    let kept = root.join("c.dds");
+    fs::rename(&placed, &kept).unwrap();
+    let (ok, out) = fl(&root, &["-w", ws, "check"]);
     assert!(
-        game.join("SiderAddons/livecpk/Machete/common/c.dds")
-            .is_file()
+        !ok && out.contains("livecpk/Machete/common/c.dds: missing") && out.contains("restore"),
+        "{out}"
     );
+    fs::rename(&kept, &placed).unwrap();
     let (ok, out) = fl(&root, &["-w", ws, "disable", "machete-cursors"]);
     assert!(ok, "{out}");
     let (_, out) = fl(&root, &["-w", ws, "list"]);
