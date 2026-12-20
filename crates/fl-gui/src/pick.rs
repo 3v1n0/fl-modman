@@ -69,6 +69,9 @@ pub fn detected(app: &mut App, found: Found) {
     }
 }
 
+/// Wine prefixes exist only on Linux; on Windows the game's settings live in Documents.
+const WINE: bool = cfg!(unix);
+
 fn show_path(p: Option<&Path>) -> String {
     p.map_or("none (game settings unavailable)".into(), |p| {
         p.display().to_string()
@@ -108,28 +111,43 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     ui.heading("Pick your Football Life 2027 install");
     let mut chosen = None;
     ui::body(ui, |ui| {
-        ui::card(ui, "Game folder and Wine prefix", |ui| {
+        let title = if WINE {
+            "Game folder and Wine prefix"
+        } else {
+            "Game folder"
+        };
+        ui::card(ui, title, |ui| {
             for (g, p) in candidates(&app.pick.games, &app.pick.prefixes) {
-                let label = format!("{}\nprefix: {}", g.display(), show_path(p.as_deref()));
+                let label = match WINE {
+                    true => format!("{}\nprefix: {}", g.display(), show_path(p.as_deref())),
+                    false => g.display().to_string(),
+                };
                 let has = app.ws_dir_for(&g).join("state.toml").is_file();
                 if Row::new(label, if has { "workspace" } else { "" }).nav(ui, &mut app.nav) {
                     chosen = Some((g, p));
                 }
             }
             if app.pick.games.is_empty() {
-                ui.weak("No install found in ~/Games or the Steam libraries.");
+                ui.weak(if WINE {
+                    "No install found in ~/Games or the Steam libraries."
+                } else {
+                    "No install found in ~\\Games, C:\\Games, D:\\Games, the Desktop or the Steam libraries."
+                });
             }
         })
     });
-    let labels = [
-        "Scan again",
-        "Choose a Wine prefix…",
-        "Choose another folder…",
-    ];
-    match ui::actions(ui, &mut app.nav, &labels) {
+    let labels: &[&str] = match WINE {
+        true => &[
+            "Scan again",
+            "Choose a Wine prefix…",
+            "Choose another folder…",
+        ],
+        false => &["Scan again", "Choose another folder…"],
+    };
+    match ui::actions(ui, &mut app.nav, labels) {
         Some(0) => detect(app),
         Some(i) => {
-            app.pick.browse = Some((i == 1, Browser::new(&home(), false)));
+            app.pick.browse = Some((WINE && i == 1, Browser::new(&home(), false)));
             app.nav.reset();
         }
         None => {}
@@ -142,11 +160,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let body = format!("Workspace: {}", dir.display());
         return app.ask("Open this workspace?", body, "Open", Act::Open(dir));
     }
+    let prefix_line = match WINE {
+        true => format!("Prefix:    {}\n", show_path(prefix.as_deref())),
+        false => String::new(),
+    };
     let body = format!(
-        "Game:      {}\nPrefix:    {}\nWorkspace: {}\n\nThe first run scans every game file once \
-         (several minutes on a full install).\nNothing in the game is changed.",
+        "Game:      {}\n{prefix_line}Workspace: {}\n\nThe first run lists every game file once.\n\
+         Nothing in the game is changed.",
         game.display(),
-        show_path(prefix.as_deref()),
         dir.display()
     );
     let act = Act::Init(game, prefix);
