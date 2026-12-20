@@ -41,7 +41,9 @@ fl-modman doctor                         # Proton launch options (never edits St
 
 **Import.** zip, 7z and rar in process (rar with `rars`, RAR 1.5 to 7); a password-protected rar or 7z
 (also with encrypted headers) is refused with a message and no tool is tried; a rar `rars` cannot read falls back to the first of `7z`, `7zz`, `unrar`,
-`bsdtar` that succeeds (never prompting for a password, stdin closed). Root detection
+`bsdtar` that succeeds (never prompting for a password, stdin closed). An in-process zip, 7z or rar that would unpack
+to more than 64 GiB or 200,000 entries is refused (declared sizes first, then the bytes actually written), and no
+tool is tried after it. Root detection
 descends single wrapper folders, ignores readme/image files, and stops at the first level that looks like one of the
 five types (Q7), case-insensitively, the most confident kind winning: `download/*.cpk` names present in the base →
 download; `.lua` files → lua module (every top-level `.lua` becomes a `lua.module`); a `stadium*` entry, or livecpk
