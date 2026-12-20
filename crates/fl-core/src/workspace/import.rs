@@ -93,16 +93,65 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
             None => {}
         }
     }
-    // One candidate is the root: the entries that stopped the descent (a screenshots folder, an
-    // install guide) are not mod content.
+    // One candidate is the root when everything beside it on the way down is documentation or
+    // media (a screenshots folder, an install guide); else importing it would drop content.
     match (found.as_slice(), kind) {
-        ([(root, _)], _) => return Ok(top.join(root)),
+        ([(root, _)], _) => {
+            let left = left_out(top, root)?;
+            if left.is_empty() {
+                return Ok(top.join(root));
+            }
+            return Err(Error::PartialRoot(root.clone(), cap(left)));
+        }
         ([], Some(_)) => return Ok(reached),
         ([], None) => return Err(Error::NoModContent(entries(top, &reached)?)),
         _ => {}
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
     Err(Error::AmbiguousRoot(found))
+}
+
+/// Readme, licence, changelog and guide files, and images: what a mod ships but does not need.
+const DOCS: [&str; 15] = [
+    "txt", "md", "pdf", "doc", "docx", "rtf", "html", "htm", "url", "png", "jpg", "jpeg", "gif",
+    "bmp", "webp",
+];
+
+/// Whether `p` is a documentation or media file, or a folder holding only such files.
+fn is_doc(p: &Path) -> Result<bool> {
+    let m = fs::symlink_metadata(p).map_err(io(p))?;
+    if m.is_file() {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        return Ok(DOCS.contains(&ext(&name).as_str()));
+    }
+    if !m.is_dir() {
+        return Ok(false);
+    }
+    for e in fs::read_dir(p).map_err(io(p))? {
+        if !is_doc(&e.map_err(io(p))?.path())? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The entries beside the path from `top` down to the candidate `root` that are not
+/// documentation or media (folders with a trailing `/`), sorted.
+fn left_out(top: &Path, root: &str) -> Result<Vec<String>> {
+    let (mut out, mut dir) = (Vec::new(), top.to_path_buf());
+    for part in root.split('/').filter(|p| *p != ".") {
+        for e in fs::read_dir(&dir).map_err(io(&dir))? {
+            let e = e.map_err(io(&dir))?;
+            let name = e.file_name();
+            if name == part || name == "__MACOSX" || is_doc(&e.path())? {
+                continue;
+            }
+            out.push(rel(top, &e.path()) + if e.path().is_dir() { "/" } else { "" });
+        }
+        dir.push(part);
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// The entries of `dir` (folders with a trailing `/`), relative to `top`: the first 8, sorted.
@@ -113,12 +162,17 @@ fn entries(top: &Path, dir: &Path) -> Result<Vec<String>> {
         out.push(rel(top, &e) + if e.is_dir() { "/" } else { "" });
     }
     out.sort();
+    Ok(cap(out))
+}
+
+/// The first 8 of `out`, then how many more there are.
+fn cap(mut out: Vec<String>) -> Vec<String> {
     if out.len() > 8 {
         let more = out.len() - 8;
         out.truncate(8);
         out.push(format!("{more} more"));
     }
-    Ok(out)
+    out
 }
 
 /// `dir` relative to `top`, with `/` between parts on every OS ("." for `top` itself).

@@ -37,6 +37,14 @@ pub enum Error {
         .0.iter().map(|(r, k)| format!("{r} ({k:?})")).collect::<Vec<_>>().join(", ")
     )]
     AmbiguousRoot(Vec<(String, crate::kinds::Kind)>),
+    /// Import found one candidate root, but other content beside it would be left out.
+    #[error(
+        "only {} looks like a mod root, but importing it would leave out: {}; re-run with \
+         --root <path in the archive> (repeat it for each part of a multi-part mod) or \
+         --manifest <mod.toml> that names every file",
+        .0, .1.join(", ")
+    )]
+    PartialRoot(String, Vec<String>),
     /// Import found nothing that looks like a mod: what the archive holds (the first entries).
     #[error(
         "no mod content recognised in the archive (it holds: {}); if it is a mod, re-run with \

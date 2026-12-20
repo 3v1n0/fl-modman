@@ -580,3 +580,43 @@ fn an_archive_the_in_process_extractors_cannot_open_is_refused() {
         assert_eq!(files_under(&ws.dir), before, "{name}");
     }
 }
+
+#[test]
+fn a_lone_candidate_beside_other_mod_content_is_refused() {
+    let (_, mut ws) = lab("imp-lone-partial");
+    let src = fresh("imp-lone-partial-src").join("laya");
+    write_files(
+        &src,
+        &[
+            ("modules/FooA.lua", "x"),
+            ("content/FooA/data.bin", "d"),
+            ("content/FooA/tex.dds", "t"),
+        ],
+    );
+    let err = import(&mut ws, &src, Options::default())
+        .err()
+        .expect("a partial import must be refused")
+        .to_string();
+    assert!(err.contains("modules"), "{err}");
+    assert!(err.contains("content/"), "{err}");
+    assert!(err.contains("--root") && err.contains("mod.toml"), "{err}");
+    assert!(!ws.dir.join("mods/laya").exists());
+}
+
+#[test]
+fn a_lone_candidate_beside_only_docs_and_screenshots_is_imported() {
+    let (_, mut ws) = lab("imp-lone-docs");
+    let src = fresh("imp-lone-docs-src").join("cam");
+    write_files(
+        &src,
+        &[
+            ("modules/Cam.lua", "x"),
+            ("readme.pdf", ""),
+            ("screenshots/one.jpg", ""),
+            ("screenshots/two.jpg", ""),
+        ],
+    );
+    let m = import(&mut ws, &src, Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.root, "modules");
+    assert_eq!(m.files, ["SiderAddons/modules/Cam.lua"]);
+}
