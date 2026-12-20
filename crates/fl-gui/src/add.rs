@@ -1,5 +1,5 @@
 //! Add mod (grilling Q4): browse to an archive or folder → import → preview (root, type, files,
-//! conflicts) → keep or discard. Ambiguous roots are picked from the candidates; a stadium
+//! conflicts) → keep (back to the same folder, to add the next) or discard. Ambiguous roots are picked from the candidates; a stadium
 //! asks its team from the names in the base's `map_teams.txt` (or an id on the numeric picker).
 //! Nothing reaches the game until Apply.
 
@@ -12,7 +12,7 @@ use fl_core::import::{Imported, Options, import};
 use fl_core::kinds::Kind;
 use fl_core::manifest::Package;
 
-use crate::app::{App, Cache, Tab, home};
+use crate::app::{App, Cache, home};
 use crate::input::Action;
 use crate::ui::{self, Row};
 use crate::widgets::{Browser, NumPicker};
@@ -38,11 +38,12 @@ pub struct Add {
 impl Default for Add {
     fn default() -> Self {
         let downloads = home().join("Downloads");
-        let start = if downloads.is_dir() {
+        let default = if downloads.is_dir() {
             downloads
         } else {
             home()
         };
+        let start = crate::theme::saved_folder().unwrap_or(default);
         Add {
             stage: Stage::Browse,
             browser: Browser::new(&start, true),
@@ -135,6 +136,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 .browser
                 .ui(ui, &mut app.nav, false, "Import this folder");
             if let Some(Some(src)) = picked {
+                crate::theme::save_folder(&app.add.browser.dir);
                 (app.add.src, app.add.roots) = (Some(src), Vec::new());
                 start(app, None);
             }
@@ -212,7 +214,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
         }
         Stage::Preview(m) => match preview(app, ui, &m) {
-            Some(true) => app.goto(Tab::Mods),
+            // Stay in the same folder: mods are often added several in a row.
+            Some(true) => {
+                app.nav.reset();
+                app.info(format!("Added {}.", m.id));
+            }
             Some(false) => {
                 let id = m.id.clone();
                 app.with_ws("Discarding…", move |ws| {

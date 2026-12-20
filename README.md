@@ -55,7 +55,8 @@ replacements and loose files in the game folder.
 <img src="media/add-mod.webp" width="100%" alt="Add mod: a file picker in a Downloads folder with zip and rar mods, and the Up one folder and Import this folder buttons">
 
 Pick a zip, 7z or rar, or a folder you already extracted. fl-modman finds the mod inside, works out
-its type and adds it at the bottom of the list. Mods with odd layouts take a small
+its type and adds it at the bottom of the list. After Keep you stay in the same folder for the next
+one, and the picker opens there on the next start. Mods with odd layouts take a small
 [`mod.toml`](docs/mod-toml.md); [`catalog/`](catalog) has ready-made ones for some public mods
 (links only, no mod files).
 

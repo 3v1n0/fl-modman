@@ -87,6 +87,30 @@ pub fn save_palette(i: usize) {
     }
 }
 
+/// The folder the Add mod picker was in last time, if it still exists.
+pub fn saved_folder() -> Option<std::path::PathBuf> {
+    folder_in(&choice("add-folder")?)
+}
+
+/// Keeps `dir` as the Add mod picker's folder for the next start.
+pub fn save_folder(dir: &std::path::Path) {
+    if let Some(f) = choice("add-folder") {
+        write_folder(&f, dir);
+    }
+}
+
+fn folder_in(file: &std::path::Path) -> Option<std::path::PathBuf> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let dir = std::path::PathBuf::from(text.trim_end_matches(['\r', '\n']));
+    dir.is_dir().then_some(dir)
+}
+
+/// A failure to write only loses the choice.
+fn write_folder(file: &std::path::Path, dir: &std::path::Path) {
+    let _ = file.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::write(file, dir.to_string_lossy().as_bytes());
+}
+
 /// Heads, tabs, numbers: Barlow Semi Condensed Bold.
 pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("display".into()))
@@ -292,6 +316,19 @@ mod tests {
         let uv = cover(vec2(1920.0, 894.0), vec2(1280.0, 800.0));
         assert!((uv.height() - 1.0).abs() < 1e-6);
         assert!((uv.center().x - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_add_folder_is_remembered_while_it_exists() {
+        let root = std::env::temp_dir().join(format!("fl-gui-folder-{}", std::process::id()));
+        let (file, dir) = (root.join("cfg/add-folder"), root.join("My Mods"));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(folder_in(&file), None, "nothing saved yet");
+        write_folder(&file, &dir);
+        assert_eq!(folder_in(&file), Some(dir.clone()));
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(folder_in(&file), None, "gone: the default is used");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
