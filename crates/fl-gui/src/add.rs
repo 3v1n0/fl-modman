@@ -1,5 +1,5 @@
 //! Add mod (grilling Q4): browse to an archive or folder → import → preview (root, type, files,
-//! conflicts) → keep (back to the same folder, to add the next) or discard. Ambiguous roots are picked from the candidates; a stadium
+//! conflicts) → keep (back to the same folder, to add the next) or discard. Ambiguous roots are picked from the candidates (a folder or archive with no mod content stays in the browser with the reason on the banner); a stadium
 //! asks its team from the names in the base's `map_teams.txt` (or an id on the numeric picker).
 //! Nothing reaches the game until Apply.
 
