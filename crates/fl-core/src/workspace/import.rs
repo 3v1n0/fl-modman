@@ -111,10 +111,11 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
     Err(Error::AmbiguousRoot(found))
 }
 
-/// Readme, licence, changelog and guide files, and images: what a mod ships but does not need.
-const DOCS: [&str; 15] = [
+/// Readme, licence, changelog and guide files, images, and the mod's own install scripts
+/// (fl-modman does their job): what a mod ships but does not need.
+const DOCS: [&str; 19] = [
     "txt", "md", "pdf", "doc", "docx", "rtf", "html", "htm", "url", "png", "jpg", "jpeg", "gif",
-    "bmp", "webp",
+    "bmp", "webp", "bat", "cmd", "ps1", "sh",
 ];
 
 /// Whether `p` is a documentation or media file, or a folder holding only such files.

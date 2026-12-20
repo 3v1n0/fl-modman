@@ -620,3 +620,22 @@ fn a_lone_candidate_beside_only_docs_and_screenshots_is_imported() {
     assert_eq!(m.root, "modules");
     assert_eq!(m.files, ["SiderAddons/modules/Cam.lua"]);
 }
+
+#[test]
+fn a_lone_candidate_beside_the_mods_own_installer_scripts_is_imported() {
+    let (_, mut ws) = lab("imp-lone-installer");
+    let src = fresh("imp-lone-installer-src").join("fp");
+    write_files(
+        &src,
+        &[
+            ("Fp/SiderAddons/modules/fp.lua", "x"),
+            ("Fp/INSTALL.bat", ""),
+            ("Fp/UNINSTALL.bat", ""),
+            ("Fp/installer.ps1", ""),
+            ("Fp/README.txt", ""),
+        ],
+    );
+    let m = import(&mut ws, &src, Options::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.root, "Fp/SiderAddons/modules");
+    assert_eq!(m.files, ["SiderAddons/modules/fp.lua"]);
+}
