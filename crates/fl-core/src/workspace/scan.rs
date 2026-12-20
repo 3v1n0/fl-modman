@@ -5,10 +5,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 use super::Workspace;
-use crate::adapters::fs::{b3_file, read_json, sha256_file, walk_files, write_atomic};
+use crate::adapters::fs::{
+    b3_file, file_stat, mtime_ns, read_json, sha256_file, walk_files, write_atomic,
+};
 use crate::base::{
     FileHash, SCHEMA, SCHEMAS, Snapshot, TreeManifest, manifest_id, parse_version_file,
 };
@@ -20,31 +21,23 @@ use crate::target::Target;
 /// Path → (size, mtime in ns, BLAKE3): a file is rehashed only when its size or mtime moved.
 pub type HashCache = BTreeMap<String, (u64, u64, String)>;
 
-/// The mtime of `m` in ns since the Unix epoch; 0 if unknown. Init and plans both take it from
-/// `symlink_metadata` (on Windows a directory listing's copy can be stale, e.g. for hardlinks).
-fn mtime_ns(m: &fs::Metadata) -> u64 {
-    let since = m.modified().map(|t| t.duration_since(UNIX_EPOCH));
-    since.map_or(0, |d| d.map_or(0, |d| d.as_nanos() as u64))
-}
-
-/// Hashes the file `rel` with metadata `m` unless `cache` holds it with the same size and
-/// mtime, and records it in `fresh`.
+/// Hashes the file `rel` of `size` and `mtime` (ns; from the listing or [`file_stat`], which
+/// agree) unless `cache` holds it with the same size and mtime, and records it in `fresh`.
 fn hash_cached(
     rel: &str,
     path: &Path,
-    m: &fs::Metadata,
+    (size, mtime): (u64, u64),
     cache: &HashCache,
     fresh: &mut HashCache,
 ) -> Result<FileHash> {
-    let mtime = mtime_ns(m);
     let b3 = match cache.get(rel) {
-        Some((s, t, h)) if (*s, *t) == (m.len(), mtime) && mtime != 0 => h.clone(),
+        Some((s, t, h)) if (*s, *t) == (size, mtime) && mtime != 0 => h.clone(),
         _ => b3_file(path)?.0,
     };
-    fresh.insert(rel.into(), (m.len(), mtime, b3.clone()));
+    fresh.insert(rel.into(), (size, mtime, b3.clone()));
     Ok(FileHash {
         b3,
-        size: m.len(),
+        size,
         mtime: None,
     })
 }
@@ -58,7 +51,7 @@ pub fn scan_files(
     cache: Option<&HashCache>,
     skipped: &mut Vec<String>,
 ) -> Result<(TreeManifest, HashCache)> {
-    let (mut files, mut fresh) = (TreeManifest::new(), HashCache::new());
+    let (mut files, mut fresh, none) = (TreeManifest::new(), HashCache::new(), HashCache::new());
     let mut visit = |rel: &str, path: &Path, m: &fs::Metadata| {
         if target.is_user_path(rel) {
             return Ok(());
@@ -69,8 +62,9 @@ pub fn scan_files(
                 mtime: Some(t),
                 ..Default::default()
             },
-            (cache, _) => {
-                hash_cached(rel, path, m, cache.unwrap_or(&HashCache::new()), &mut fresh)?
+            (cache, t) => {
+                let cache = cache.unwrap_or(&none);
+                hash_cached(rel, path, (m.len(), t), cache, &mut fresh)?
             }
         };
         files.insert(rel.into(), h);
@@ -89,21 +83,15 @@ pub fn scan_paths<'a>(
     cache: &HashCache,
     lazy: &TreeManifest,
 ) -> Result<(TreeManifest, HashCache)> {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
     let (mut files, mut fresh) = (TreeManifest::new(), HashCache::new());
     for rel in paths {
         let path = root.join(rel);
-        match path.symlink_metadata() {
-            Ok(m) if m.is_file() => {
-                let h = match lazy.get(rel) {
-                    Some(h) if h.same_stat(m.len(), mtime_ns(&m)) => h.clone(),
-                    _ => hash_cached(rel, &path, &m, cache, &mut fresh)?,
-                };
-                files.insert(rel.into(), h);
-            }
-            Ok(_) => {}
-            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => {}
-            Err(e) => return Err(io(&path)(e)),
+        if let Some(stat) = file_stat(&path).map_err(io(&path))? {
+            let h = match lazy.get(rel) {
+                Some(h) if h.same_stat(stat.0, stat.1) => h.clone(),
+                _ => hash_cached(rel, &path, stat, cache, &mut fresh)?,
+            };
+            files.insert(rel.into(), h);
         }
     }
     Ok((files, fresh))
@@ -255,5 +243,29 @@ impl Snapshot {
             )));
         }
         Ok(snap)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Init (a folder walk) and a plan (single-path stats) must record the same size and mtime,
+    /// or every unhashed base file would look changed after init.
+    #[test]
+    fn walk_and_single_path_stat_agree() {
+        let root = std::env::temp_dir().join(format!("fl-stat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("Data")).unwrap();
+        fs::write(root.join("Data/a.cpk"), b"abc").unwrap();
+        fs::write(root.join("b.txt"), b"").unwrap();
+        let t = Target::fl27();
+        let (walked, _) = scan_files(&root, &t, None, &mut Vec::new()).unwrap();
+        let paths = walked.keys().map(String::as_str);
+        let (stat, fresh) = scan_paths(&root, paths, &HashCache::new(), &walked).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(stat, walked);
+        assert!(fresh.is_empty(), "nothing read: {fresh:?}");
+        assert!(walked.values().all(|h| h.mtime.is_some_and(|t| t != 0)));
     }
 }

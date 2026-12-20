@@ -122,7 +122,8 @@ pub fn file_id(p: &Path, _m: &fs::Metadata) -> (u64, u64) {
 }
 
 /// Visits every regular file under `root/rel` in sorted order without following symlinks.
-/// Non-regular entries (symlinks, devices) are recorded in `skipped`.
+/// Non-regular entries (symlinks, devices) are recorded in `skipped`. The metadata comes from
+/// the listing (`DirEntry::metadata`): on Windows no file is opened, so Defender scans none.
 pub fn walk_files(
     root: &Path,
     rel: &str,
@@ -142,7 +143,8 @@ pub fn walk_files(
             .ok_or_else(|| Error::Input(format!("non-UTF-8 file name in {}", dir.display())))?;
         let child = crate::paths::join(rel, name);
         let path = entry.path();
-        let meta = path.symlink_metadata().map_err(io(&path))?;
+        // Not followed, and on Windows read from the listing without opening the file.
+        let meta = entry.metadata().map_err(io(&path))?;
         if meta.is_dir() {
             walk_files(root, &child, visit, skipped)?;
         } else if meta.is_file() {
@@ -152,6 +154,72 @@ pub fn walk_files(
         }
     }
     Ok(())
+}
+
+/// Nanoseconds since the Unix epoch of `m`'s mtime; 0 if unknown.
+pub fn mtime_ns(m: &fs::Metadata) -> u64 {
+    let since = m
+        .modified()
+        .map(|t| t.duration_since(std::time::UNIX_EPOCH));
+    since.map_or(0, |d| d.map_or(0, |d| d.as_nanos() as u64))
+}
+
+/// (size, mtime in ns) of the regular file `p`, without following symlinks; `None` when `p` is
+/// missing or not a regular file. It reads the same data as [`walk_files`]: an `lstat` on Unix.
+#[cfg(not(windows))]
+pub fn file_stat(p: &Path) -> io::Result<Option<(u64, u64)>> {
+    use io::ErrorKind::{NotADirectory, NotFound};
+    match p.symlink_metadata() {
+        Ok(m) if m.is_file() => Ok(Some((m.len(), mtime_ns(&m)))),
+        Ok(_) => Ok(None),
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// (size, mtime in ns) of the regular file `p`, without following reparse points; `None` when
+/// `p` is missing or not a regular file. On Windows it reads the directory entry
+/// (`FindFirstFileW`), the data `read_dir` gives [`walk_files`], without opening the file: init
+/// and the plans then agree to the 100 ns, and Defender scans nothing.
+#[cfg(windows)]
+pub fn file_stat(p: &Path) -> io::Result<Option<(u64, u64)>> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW,
+        WIN32_FIND_DATAW,
+    };
+    let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a zeroed WIN32_FIND_DATAW is valid; `wide` is NUL-terminated.
+    let mut d: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+    let h = unsafe { FindFirstFileW(wide.as_ptr(), &mut d) };
+    if h == INVALID_HANDLE_VALUE {
+        let e = io::Error::last_os_error();
+        let gone = [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].map(|c| c as i32);
+        return if e.raw_os_error().is_some_and(|c| gone.contains(&c)) {
+            Ok(None)
+        } else {
+            Err(e)
+        };
+    }
+    // SAFETY: `h` is a valid find handle.
+    unsafe { FindClose(h) };
+    // As std's FileType: a name-surrogate reparse point is a link, else the directory bit.
+    let link =
+        d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && d.dwReserved0 & 0x2000_0000 != 0;
+    if link || d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        return Ok(None);
+    }
+    let size = (u64::from(d.nFileSizeHigh) << 32) | u64::from(d.nFileSizeLow);
+    let t = &d.ftLastWriteTime;
+    let ft = (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    // FILETIME counts 100 ns from 1601, as std's SystemTime does on Windows.
+    let mtime = ft
+        .checked_sub(116_444_736_000_000_000)
+        .map_or(0, |t| t * 100);
+    Ok(Some((size, mtime)))
 }
 
 /// Hashes a file with BLAKE3, streaming. Returns `(hex, size)`.
