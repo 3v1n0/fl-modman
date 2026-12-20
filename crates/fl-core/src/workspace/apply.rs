@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use super::{Generation, Status, Workspace, scan};
-use crate::adapters::fs::{place, write_atomic, write_toml};
+use crate::adapters::fs::{place, tmp_path, write_atomic, write_toml};
 use crate::base::{Snapshot, TreeManifest};
 use crate::build::{Desired, build};
 use crate::error::{Error, Result, input, io};
@@ -208,12 +208,21 @@ impl Workspace {
         let (n, mut g) = pending
             .next_back()
             .ok_or_else(|| input("nothing to recover"))?;
-        let list = if finish {
-            g.mods.clone()
-        } else {
-            self.last()?.unwrap_or_default().mods
-        };
-        self.realize(&self.check(&list)?, None)?;
+        let last = self.last()?.unwrap_or_default();
+        let list = if finish { g.mods.clone() } else { last.mods };
+        // The temp files an interrupted write left, then the folders it created and left empty.
+        let paths: BTreeSet<&str> = g
+            .files
+            .keys()
+            .chain(last.files.keys())
+            .map(String::as_str)
+            .collect();
+        for p in &paths {
+            let _ = fs::remove_file(tmp_path(&self.state.game.join(p)));
+        }
+        let c = self.check(&list)?;
+        self.realize(&c, None)?;
+        self.prune(&c.base, paths);
         g.status = if finish {
             Status::Complete
         } else {
@@ -221,6 +230,27 @@ impl Workspace {
         };
         write_toml(&self.gen_path(n), &g)?;
         Ok(n)
+    }
+
+    /// Removes the empty folders above `paths` that hold no base file: the ones an apply
+    /// created. A folder with anything in it, or one the base has files in, stays.
+    fn prune<'a>(&self, base: &Snapshot, paths: impl IntoIterator<Item = &'a str>) {
+        // Lowercase: never removes a base folder that differs only in case (Windows).
+        let kept: BTreeSet<String> = base
+            .files
+            .keys()
+            .flat_map(|p| parents(p))
+            .map(str::to_lowercase)
+            .collect();
+        for p in paths {
+            for d in parents(p) {
+                if kept.contains(&d.to_lowercase())
+                    || fs::remove_dir(self.state.game.join(d)).is_err()
+                {
+                    break;
+                }
+            }
+        }
     }
 
     /// Re-applies the last complete generation over the drift.
@@ -270,4 +300,9 @@ impl Workspace {
         write_toml(&self.gen_path(self.next()?), &g)?;
         Ok(c.drift)
     }
+}
+
+/// The folders above tree path `p`, deepest first.
+fn parents(p: &str) -> impl Iterator<Item = &str> {
+    p.rmatch_indices('/').map(move |(i, _)| &p[..i])
 }

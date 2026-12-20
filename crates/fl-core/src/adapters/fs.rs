@@ -43,16 +43,29 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
 fn tmp(dst: &Path) -> Result<PathBuf> {
     let dir = dst.parent().expect("file path");
     fs::create_dir_all(dir).map_err(io(dir))?;
+    Ok(tmp_path(dst))
+}
+
+/// The path `dst`'s temp file has while it is written (see [`write_atomic`], [`place`]).
+pub fn tmp_path(dst: &Path) -> PathBuf {
     let mut s = dst.as_os_str().to_owned();
     s.push(".flmm-tmp");
-    Ok(s.into())
+    s.into()
+}
+
+/// Renames the temp file `t` over `dst`; on failure (a folder in the way, a locked file) the temp
+/// file is removed, so nothing is left behind.
+fn commit(t: &Path, dst: &Path) -> Result<()> {
+    fs::rename(t, dst).map_err(|e| {
+        let _ = fs::remove_file(t);
+        io(dst)(e)
+    })
 }
 
 pub fn write_atomic(dst: &Path, bytes: &[u8]) -> Result<()> {
     let t = tmp(dst)?;
-    fs::write(&t, bytes)
-        .and_then(|()| fs::rename(&t, dst))
-        .map_err(io(dst))
+    fs::write(&t, bytes).map_err(io(dst))?;
+    commit(&t, dst)
 }
 
 /// Hardlinks (if `link` and on one filesystem) or copies `src` to `dst`; never a symlink.
@@ -62,7 +75,7 @@ pub fn place(src: &Path, dst: &Path, link: bool) -> Result<()> {
     if !(link && fs::hard_link(src, &t).is_ok()) {
         fs::copy(src, &t).map_err(io(src))?;
     }
-    fs::rename(&t, dst).map_err(io(dst))
+    commit(&t, dst)
 }
 
 /// Deletes `p` without following symlinks: a symlink itself (never its target), else the file

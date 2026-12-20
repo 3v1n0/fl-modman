@@ -420,3 +420,59 @@ fn a_workspace_without_indexes_gets_them_once() {
     assert!(ws.dir.join("mods/commentary/index.json").is_file());
     assert_eq!(ws.check_mods().unwrap().1, Vec::<String>::new());
 }
+
+/// Every file and folder under `root` (folders with a trailing `/`).
+fn entries(root: &std::path::Path) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            let rel = p
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if p.is_dir() {
+                out.insert(rel + "/");
+                todo.push(p);
+            } else {
+                out.insert(rel);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn recover_after_a_failed_apply_leaves_no_temp_file_or_new_folder() {
+    let (game, mut ws) = lab("ws-failed-apply");
+    let src = fresh("ws-failed-apply-src").join("kit");
+    write_files(
+        &src,
+        &[
+            ("Kit/common/a/one.dds", "1"),
+            ("Kit/common/b/two.dds", "2"),
+            ("Kit/common/c/three.dds", "3"),
+        ],
+    );
+    import(&mut ws, &src, Options::default()).unwrap();
+    // A folder in the way of one file: the rename onto it fails ("Access is denied" on Windows).
+    let blocked = game.join("SiderAddons/livecpk/Kit/common/b/two.dds");
+    fs::create_dir_all(blocked.join("keep")).unwrap();
+    let (before, files) = (entries(&game), tree(&game));
+    assert!(apply(&mut ws).is_err());
+    let tmp = "SiderAddons/livecpk/Kit/common/b/two.dds.flmm-tmp";
+    assert!(
+        !game.join(tmp).exists(),
+        "a failed rename removes its temp file"
+    );
+    // What a crash in the middle of a write leaves: a temp file in a folder apply created.
+    write_files(
+        &game,
+        &[("SiderAddons/livecpk/Kit/common/c/three.dds.flmm-tmp", "3")],
+    );
+    assert!(ws.recover(false).is_ok());
+    assert_eq!(entries(&game), before);
+    assert_eq!(tree(&game), files);
+}

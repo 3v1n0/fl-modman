@@ -62,7 +62,10 @@ the payload (every `put.from` matches a file). The mod is built in `staging/` an
 whose name or argv[0] file name is `FL_2027.exe`), and on drift. Then: check every source exists with the size the
 plan expects (a stat, not a hash; a full rehash is `check`), write
 `history/NNNN.toml` as `in-progress`, apply deletes → puts → documents file by file, mark `complete`. Every write is
-temp file + rename, never in place (the LAB instance shares hardlinks with the stable install). `.cpk .acb .awb .ftex
+temp file (`<path>.flmm-tmp`) + rename, never in place (the LAB instance shares hardlinks with the stable install); a
+rename that fails (a folder in the way) removes its temp file. `recover` (both ways) first removes the temp files of
+the interrupted generation's paths and the last complete one's, and after it the empty folders above those paths that
+hold no base file (the ones the apply created). `.cpk .acb .awb .ftex
 .dll` are hardlinked when on one filesystem; everything else is copied; never symlinks. Folders emptied by a delete
 are removed.
 
