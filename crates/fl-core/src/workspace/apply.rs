@@ -210,19 +210,23 @@ impl Workspace {
             .ok_or_else(|| input("nothing to recover"))?;
         let last = self.last()?.unwrap_or_default();
         let list = if finish { g.mods.clone() } else { last.mods };
-        // The temp files an interrupted write left, then the folders it created and left empty.
-        let paths: BTreeSet<&str> = g
+        // What the interrupted generation wrote: its files on disk now, or their temp files.
+        // Only folders above these may be pruned: an empty folder it never wrote to stays.
+        let game = &self.state.game;
+        let written: Vec<String> = g
             .files
             .keys()
-            .chain(last.files.keys())
-            .map(String::as_str)
+            .filter(|p| game.join(p).is_file() || tmp_path(&game.join(p)).is_file())
+            .cloned()
             .collect();
-        for p in &paths {
-            let _ = fs::remove_file(tmp_path(&self.state.game.join(p)));
+        // The temp files an interrupted write left, then the folders it created and left empty.
+        let paths = g.files.keys().chain(last.files.keys());
+        for p in paths {
+            let _ = fs::remove_file(tmp_path(&game.join(p)));
         }
         let c = self.check(&list)?;
         self.realize(&c, None)?;
-        self.prune(&c.base, paths);
+        self.prune(&c.base, written.iter().map(String::as_str));
         g.status = if finish {
             Status::Complete
         } else {
@@ -232,8 +236,8 @@ impl Workspace {
         Ok(n)
     }
 
-    /// Removes the empty folders above `paths` that hold no base file: the ones an apply
-    /// created. A folder with anything in it, or one the base has files in, stays.
+    /// Removes the empty folders above `paths` (files an interrupted apply wrote) that hold no
+    /// base file. A folder with anything in it, or one the base has files in, stays.
     fn prune<'a>(&self, base: &Snapshot, paths: impl IntoIterator<Item = &'a str>) {
         // Lowercase: never removes a base folder that differs only in case (Windows).
         let kept: BTreeSet<String> = base

@@ -476,3 +476,40 @@ fn recover_after_a_failed_apply_leaves_no_temp_file_or_new_folder() {
     assert_eq!(entries(&game), before);
     assert_eq!(tree(&game), files);
 }
+
+/// A folder that was in the game before the apply, empty, is not removed by recover even when
+/// the interrupted generation would have put a file in it (but never wrote it).
+#[test]
+fn recover_keeps_an_empty_folder_the_failed_apply_never_wrote_to() {
+    let (game, mut ws) = lab("ws-failed-apply-empty");
+    let src = fresh("ws-failed-apply-empty-src").join("kit");
+    write_files(
+        &src,
+        &[
+            ("Kit/common/a/one.dds", "1"),
+            ("Kit/common/b/two.dds", "2"),
+            ("Kit/common/c/three.dds", "3"),
+            ("Kit/common/user_empty/four.dds", "4"),
+        ],
+    );
+    import(&mut ws, &src, Options::default()).unwrap();
+    let user_empty = game.join("SiderAddons/livecpk/Kit/common/user_empty");
+    fs::create_dir_all(&user_empty).unwrap();
+    let blocked = game.join("SiderAddons/livecpk/Kit/common/b/two.dds");
+    fs::create_dir_all(blocked.join("keep")).unwrap();
+    let (before, files) = (entries(&game), tree(&game));
+    assert!(apply(&mut ws).is_err());
+    assert!(
+        game.join("SiderAddons/livecpk/Kit/common/a/one.dds")
+            .is_file()
+    );
+    assert!(!user_empty.join("four.dds").exists());
+    write_files(
+        &game,
+        &[("SiderAddons/livecpk/Kit/common/c/three.dds.flmm-tmp", "3")],
+    );
+    assert!(ws.recover(false).is_ok());
+    assert!(user_empty.is_dir(), "a folder that was there stays");
+    assert_eq!(entries(&game), before);
+    assert_eq!(tree(&game), files);
+}

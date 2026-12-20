@@ -65,8 +65,9 @@ plan expects (a stat, not a hash; a full rehash is `check`), write
 `history/NNNN.toml` as `in-progress`, apply deletes → puts → documents file by file, mark `complete`. Every write is
 temp file (`<path>.flmm-tmp`) + rename, never in place (the LAB instance shares hardlinks with the stable install); a
 rename that fails (a folder in the way) removes its temp file. `recover` (both ways) first removes the temp files of
-the interrupted generation's paths and the last complete one's, and after it the empty folders above those paths that
-hold no base file (the ones the apply created). `.cpk .acb .awb .ftex
+the interrupted generation's paths and the last complete one's, and after it the empty folders above the files the
+interrupted generation actually wrote (on disk at recover time, or as a temp file) that hold no base file. An empty
+folder that was already in the game and that the apply never wrote to stays. `.cpk .acb .awb .ftex
 .dll` are hardlinked when on one filesystem; everything else is copied; never symlinks. Folders emptied by a delete
 are removed.
 
