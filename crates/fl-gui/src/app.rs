@@ -453,11 +453,14 @@ impl App {
         let frame = Frame::new()
             .fill(crate::ui::surface())
             .corner_radius(ui::RADIUS);
+        // Dismiss first from the right, then the text wraps in the width left: a long message
+        // never widens the screen (which pushed the action column out of view).
         frame.inner_margin(S2).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_min_width(ui.available_width());
-                ui.label(RichText::new(format!("{icon} {msg}")).color(color));
+            let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+            ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 close |= ui.small_button("Dismiss").clicked();
+                let text = RichText::new(format!("{icon} {msg}")).color(color);
+                ui.add(egui::Label::new(text).wrap());
             });
         });
         ui.add_space(S2);

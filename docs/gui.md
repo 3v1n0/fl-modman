@@ -3,7 +3,8 @@
 `fl-modman-gui` (`crates/fl-gui`) is the user-facing front end (grilling Q3, Q16, Q17): egui/eframe, gamepad-first,
 English only. It calls `fl-core` directly; every long operation (detect, init, load, plan, apply, import, rollback,
 recover, accept-drift, restore, conflict analysis) runs on a background thread behind a spinner. Errors go to a
-dismissable banner.
+dismissable banner, wrapped to the screen width (the action column stays in view); an import error names the archive
+by its file name, not its folder.
 
 ## Run
 

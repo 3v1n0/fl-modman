@@ -3,11 +3,13 @@
 //! asks its team from the names in the base's `map_teams.txt` (or an id on the numeric picker).
 //! Nothing reaches the game until Apply.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::Ui;
+use fl_core::Error;
 use fl_core::codec::map_teams::{MapTeams, Team};
+use fl_core::error::input;
 use fl_core::import::{Imported, Options, import};
 use fl_core::kinds::Kind;
 use fl_core::manifest::Package;
@@ -81,15 +83,12 @@ fn start(app: &mut App, team: Option<String>) {
     app.with_ws("Importing…", move |ws| {
         let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
         let (team, roots) = (team.as_deref(), roots.as_slice());
-        let m = import(
-            ws,
-            &src,
-            Options {
-                team,
-                roots,
-                ..Default::default()
-            },
-        )?;
+        let opt = Options {
+            team,
+            roots,
+            ..Default::default()
+        };
+        let m = import(ws, &src, opt).map_err(|e| short_error(e, &src))?;
         let pkg = Package::load(&ws.dir.join("mods").join(&m.id), &ws.t)?;
         Ok(Box::new(move |app: &mut App| {
             if let Some(c) = &mut app.cache {
@@ -98,6 +97,17 @@ fn start(app: &mut App, team: Option<String>) {
             app.add.stage = Stage::Preview(Box::new(m));
         }))
     });
+}
+
+/// `e` with the source path cut to its file name: the banner shows no user folder.
+fn short_error(e: Error, src: &Path) -> Error {
+    match e {
+        Error::AmbiguousRoot(_) | Error::NeedsTeam | Error::Drift(_) => e,
+        e => {
+            let name = src.file_name().unwrap_or(src.as_os_str()).to_string_lossy();
+            input(e.to_string().replace(&src.display().to_string(), &name))
+        }
+    }
 }
 
 /// Shows the imported mod; Some(true) to keep it, Some(false) to discard it.
@@ -242,6 +252,20 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 mod tests {
     use super::*;
     use fl_core::kinds::KINDS;
+
+    #[test]
+    fn an_import_error_names_the_file_not_its_folder() {
+        let src = Path::new("/games/mods/Kits.rar");
+        let e = input(format!("{}: the archive has a password", src.display()));
+        assert_eq!(
+            short_error(e, src).to_string(),
+            "Kits.rar: the archive has a password"
+        );
+        assert!(matches!(
+            short_error(Error::NeedsTeam, src),
+            Error::NeedsTeam
+        ));
+    }
 
     #[test]
     fn both_is_offered_for_roots_of_different_kinds_that_do_not_nest() {
