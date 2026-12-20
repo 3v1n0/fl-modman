@@ -40,8 +40,8 @@ fl-modman doctor                         # Proton launch options (never edits St
 ```
 
 **Import.** zip, 7z and rar in process (rar with `rars`, RAR 1.5 to 7); a password-protected rar or 7z
-(also with encrypted headers) is refused with a message and no tool is tried; a rar `rars` cannot read falls back to the first of `7z`, `7zz`, `unrar`,
-`bsdtar` that succeeds (never prompting for a password, stdin closed). An in-process zip, 7z or rar that would unpack
+(also with encrypted headers) is refused with a message and no tool is tried; a rar `rars` cannot read falls back to the first of `7z`, `7zz`,
+`bsdtar` that succeeds, never prompting for a password (stdin closed); not `unrar`, which has no switch to skip symlink entries. An in-process zip, 7z or rar that would unpack
 to more than 64 GiB or 200,000 entries is refused (declared sizes first, then the bytes actually written), and no
 tool is tried after it. Root detection
 descends single wrapper folders, ignores readme/image files, and stops at the first level that looks like one of the

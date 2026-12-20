@@ -158,7 +158,28 @@ impl std::io::Read for Budget<'_> {
 const PASSWORD: &str =
     "the archive has a password: extract it with 7-Zip or WinRAR, then add the folder";
 
-/// zip, 7z and rar in process; a rar `rars` cannot read, and anything else, with the first of `7z`, `7zz`, `unrar`, `bsdtar`
+/// The system's extractors, in the order they are tried. No unrar: it has no switch to skip
+/// symlink entries, and before 6.12 it writes through them outside the target.
+const TOOLS: &[&[&str]] = &[
+    &["7z", "x", "-y", "-snl-", "-p-", "-o@D", "--", "@S"],
+    &["7zz", "x", "-y", "-snl-", "-p-", "-o@D", "--", "@S"],
+    #[cfg(windows)]
+    &[
+        r"C:\Program Files\7-Zip\7z.exe",
+        "x",
+        "-y",
+        "-snl-",
+        "-p-",
+        "-o@D",
+        "--",
+        "@S",
+    ],
+    &["bsdtar", "-xf", "@S", "-C", "@D"],
+    #[cfg(windows)]
+    &["tar", "-xf", "@S", "-C", "@D"],
+];
+
+/// zip, 7z and rar in process; a rar `rars` cannot read, and anything else, with the first of `7z`, `7zz`, `bsdtar`
 /// (on Windows also 7-Zip's default install path and the system `tar`, which is bsdtar) that
 /// succeeds. 7-Zip skips symlink entries (`-snl-`).
 fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
@@ -213,27 +234,8 @@ fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
         },
         _ => {}
     }
-    let tools: &[&[&str]] = &[
-        &["7z", "x", "-y", "-snl-", "-p-", "-o@D", "--", "@S"],
-        &["7zz", "x", "-y", "-snl-", "-p-", "-o@D", "--", "@S"],
-        #[cfg(windows)]
-        &[
-            r"C:\Program Files\7-Zip\7z.exe",
-            "x",
-            "-y",
-            "-snl-",
-            "-p-",
-            "-o@D",
-            "--",
-            "@S",
-        ],
-        &["unrar", "x", "-y", "-o+", "-p-", "--", "@S", "@D/"],
-        &["bsdtar", "-xf", "@S", "-C", "@D"],
-        #[cfg(windows)]
-        &["tar", "-xf", "@S", "-C", "@D"],
-    ];
     let (s, d) = (src.to_string_lossy(), to.to_string_lossy());
-    for tool in tools {
+    for tool in TOOLS {
         let _ = fs::remove_dir_all(to);
         fs::create_dir_all(to).map_err(io(to))?;
         // One pass, so a path that contains "@D" is never substituted twice.
@@ -269,7 +271,7 @@ fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
         }
     }
     if errors.is_empty() {
-        errors.push("no extractor: install 7-Zip with RAR support (7z), unrar or bsdtar".into());
+        errors.push("no extractor: install 7-Zip with RAR support (7z) or bsdtar".into());
     }
     Err(fail(errors.join("; ")))
 }
@@ -446,6 +448,12 @@ mod limit_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrar_is_not_a_fallback() {
+        // unrar has no switch to skip links, and before 6.12 it writes through them.
+        assert!(TOOLS.iter().all(|t| t[0] != "unrar"));
+    }
 
     #[test]
     fn the_post_extract_check_rejects_links_and_accepts_plain_trees() {
