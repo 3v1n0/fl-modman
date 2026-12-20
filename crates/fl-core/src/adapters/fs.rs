@@ -165,8 +165,9 @@ pub fn mtime_ns(m: &fs::Metadata) -> u64 {
 }
 
 /// (size, mtime in ns) of the regular file `p`, without following symlinks; `None` when `p` is
-/// missing or not a regular file. It reads the same data as [`walk_files`]: an `lstat` on Unix.
-#[cfg(not(windows))]
+/// missing or not a regular file. Unlike [`walk_files`], which takes the directory listing, this
+/// stats the file itself: on Windows that handles long paths and never returns a stale directory
+/// entry of a hardlinked file. A plan that sees a different stat than init only hashes the file.
 pub fn file_stat(p: &Path) -> io::Result<Option<(u64, u64)>> {
     use io::ErrorKind::{NotADirectory, NotFound};
     match p.symlink_metadata() {
@@ -175,51 +176,6 @@ pub fn file_stat(p: &Path) -> io::Result<Option<(u64, u64)>> {
         Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
         Err(e) => Err(e),
     }
-}
-
-/// (size, mtime in ns) of the regular file `p`, without following reparse points; `None` when
-/// `p` is missing or not a regular file. On Windows it reads the directory entry
-/// (`FindFirstFileW`), the data `read_dir` gives [`walk_files`], without opening the file: init
-/// and the plans then agree to the 100 ns, and Defender scans nothing.
-#[cfg(windows)]
-pub fn file_stat(p: &Path) -> io::Result<Option<(u64, u64)>> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, INVALID_HANDLE_VALUE,
-    };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW,
-        WIN32_FIND_DATAW,
-    };
-    let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a zeroed WIN32_FIND_DATAW is valid; `wide` is NUL-terminated.
-    let mut d: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
-    let h = unsafe { FindFirstFileW(wide.as_ptr(), &mut d) };
-    if h == INVALID_HANDLE_VALUE {
-        let e = io::Error::last_os_error();
-        let gone = [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].map(|c| c as i32);
-        return if e.raw_os_error().is_some_and(|c| gone.contains(&c)) {
-            Ok(None)
-        } else {
-            Err(e)
-        };
-    }
-    // SAFETY: `h` is a valid find handle.
-    unsafe { FindClose(h) };
-    // As std's FileType: a name-surrogate reparse point is a link, else the directory bit.
-    let link =
-        d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && d.dwReserved0 & 0x2000_0000 != 0;
-    if link || d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-        return Ok(None);
-    }
-    let size = (u64::from(d.nFileSizeHigh) << 32) | u64::from(d.nFileSizeLow);
-    let t = &d.ftLastWriteTime;
-    let ft = (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-    // FILETIME counts 100 ns from 1601, as std's SystemTime does on Windows.
-    let mtime = ft
-        .checked_sub(116_444_736_000_000_000)
-        .map_or(0, |t| t * 100);
-    Ok(Some((size, mtime)))
 }
 
 /// Hashes a file with BLAKE3, streaming. Returns `(hex, size)`.
