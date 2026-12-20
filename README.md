@@ -21,6 +21,7 @@ applies it, and can undo any apply. Made to be driven with a gamepad, from Steam
 [Game settings](#game-settings) ·
 [Storage](#storage) ·
 [Install](#install) ·
+[Controls](#controls) ·
 [CLI](#cli) ·
 [For AI agents](#for-ai-agents) ·
 [Safety](#safety)
@@ -33,7 +34,7 @@ applies it, and can undo any apply. Made to be driven with a gamepad, from Steam
 
 > [!IMPORTANT]
 > fl-modman is built for **SP Football Life 2027** and tested **only** with it, on an ASUS ROG Ally
-> (Bazzite, Steam Gaming Mode, Proton). Other PES 2021 mods, other games and other distros are not
+> with Bazzite (Steam Gaming Mode, Proton) and with Windows 11. Other PES 2021 mods, other games and other distros are not
 > supported. It may work, but nobody has checked.
 
 ## One list, the lower mod wins
@@ -83,26 +84,9 @@ switched off and no longer applied, plus leftovers of failed imports, and after 
 exactly that list (the same rule as `fl-modman remove --disabled`). Nothing is deleted while the
 game runs.
 
-Where the space goes:
-
-- **Mods you switch off keep their files** in the workspace until you remove them. Switching a mod
-  off and applying takes it out of the game, not off the disk.
-- **Big asset files are shared, not copied**, when the workspace and the game are on the same
-  drive: the game file and the mod file are one file on disk (a hardlink). Only asset types the game
-  never rewrites are shared: `.cpk`, `.acb`, `.awb`, `.ftex` and `.dll`
-  ([`targets/fl27.toml`](crates/fl-core/targets/fl27.toml)). Everything else (`.lua`, `.ini`,
-  `.dds`, `.exe`, text) is copied on purpose, because the game or a Sider module may rewrite it in
-  place (an `.ini` a module saves its options to, for example), and that must not change the mod's
-  own copy. If the workspace and the game are on different drives, nothing can be shared and every
-  applied file takes its space twice. Storage warns you when that happens. Keep the workspace next
-  to the game (the default) to avoid it.
-- **"Only here" is what the workspace adds on top of the game.** It is the sum of three things: the
-  copied files above, files a mod lower in the list overrides (they are never placed, so they are
-  not shared), and every mod that is switched off. For example, an 8.7 GiB graphics pack with
-  5.8 GiB shared and 2.9 GiB only here can mean another pack overrides hundreds of its files. A mod
-  that another mod overrides almost completely is a good candidate to switch off and free.
-- **Your downloaded archives are never deleted.** After an import you can delete the zip or rar
-  yourself; fl-modman keeps its own copy.
+Switched-off mods keep their files until you free them, and big asset files are shared with the
+game instead of copied when both are on the same drive. Details in
+[docs/engine.md](docs/engine.md#where-the-space-goes).
 
 ## Install
 
@@ -130,7 +114,9 @@ An archive with a password is not opened: extract it with 7-Zip or WinRAR and ad
 Detection looks in `~\Games`, `C:\Games`, `D:\Games`, the Desktop and the Steam libraries; you can
 also browse to the game folder yourself. Game settings are read from
 `Documents\SPGAME\Football Life`. Nothing else to install: rar opens without 7-Zip.
-The Proton launch options below are only for Linux.
+The Proton launch options (`fl-modman doctor`) are only for Linux.
+
+## Controls
 
 | Gamepad | Keyboard | |
 |:-:|:-:|---|
