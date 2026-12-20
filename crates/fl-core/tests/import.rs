@@ -120,6 +120,20 @@ fn stadium_slot_comes_from_the_base_row_or_must_be_given() {
     import_dir(&mut ws, &src.join("anfield"), Some("103"));
     let rows = &ws.packages().unwrap()["anfield"].manifest.map_teams;
     assert_eq!(rows, &["103, 004, Anfield 2026, Anfield 2026"]);
+    // A team name from the base rows' comments works as its id; an unknown name says so.
+    write_files(
+        &src.join("anfield two"),
+        &[("Anfield 2026/stadium.fpk", "s")],
+    );
+    let err = import(
+        &mut ws,
+        &src.join("anfield two"),
+        team_opt(Some("Nowhere FC")),
+    );
+    assert!(err.err().unwrap().to_string().contains("no team named"));
+    import_dir(&mut ws, &src.join("anfield two"), Some("liverpool"));
+    let rows = &ws.packages().unwrap()["anfield-two"].manifest.map_teams;
+    assert_eq!(rows, &["103, 004, Anfield 2026, Anfield 2026"]);
 }
 
 #[test]

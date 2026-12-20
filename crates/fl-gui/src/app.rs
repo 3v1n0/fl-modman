@@ -20,7 +20,6 @@ use crate::add::Stage;
 use crate::input::{Action, Input};
 use crate::nav::Nav;
 use crate::ui::{self, A, B, Hint, S1, S2, S3, S4, WARNING, Y};
-use crate::widgets::NumPicker;
 use crate::{add, history, mods, pick, settings, storage};
 
 /// What the mod list needs to compute conflicts without touching the disk.
@@ -303,7 +302,7 @@ impl App {
                 self.tab = Tab::Mods;
             }
             Err(Error::AmbiguousRoot(roots)) => self.add.stage = add::Stage::Roots(roots),
-            Err(Error::NeedsTeam) => self.add.stage = add::Stage::Team(NumPicker::new(5, 0)),
+            Err(Error::NeedsTeam) => self.add.stage = add::team_stage(self.cache.as_deref()),
             Err(e) => self.error(e.to_string()),
         }
         self.refresh();
@@ -646,6 +645,7 @@ fn legend_keys(ui: &mut Ui, keys: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widgets::NumPicker;
     fn hint_text(h: &[Hint]) -> String {
         let parts: Vec<String> = h.iter().map(|(k, v)| format!("{k} {v}")).collect();
         parts.join("    ")

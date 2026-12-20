@@ -29,13 +29,26 @@ impl ModKind for Stadium {
     }
 }
 
-/// `team, slot, name, folder`; without `--team id,slot` the slot is the one the mod's own
+/// `team, slot, name, folder`; the team is an id or a name from the base rows' comments; without
+/// `--team id,slot` the slot is the one the mod's own
 /// `bg/stNNN` folders use, else the team's row in the base.
 fn row(root: &Root) -> Result<String> {
     let team = root.team.ok_or(Error::NeedsTeam)?;
     let (id, slot) = team.split_once(',').unwrap_or((team, ""));
     let rows = root.base.docs.get(&root.t.map_teams);
-    let rows = rows.map(|d| MapTeams::parse(&d.text).rows()).unwrap_or_default();
+    let map = rows.map(|d| MapTeams::parse(&d.text));
+    let rows = map.as_ref().map(MapTeams::rows).unwrap_or_default();
+    // A name (`--team Inter`) is looked up in the rows' comments.
+    let named = map.as_ref().map(MapTeams::teams).unwrap_or_default();
+    let named = named.into_iter().find(|t| t.name.eq_ignore_ascii_case(id.trim()));
+    let id = match named {
+        Some(t) => t.id,
+        None if id.trim().parse::<u64>().is_err() => {
+            return Err(input(format!("no team named {id:?} in map_teams.txt: use its id")));
+        }
+        None => id.trim().to_string(),
+    };
+    let id = id.as_str();
     let slot = match (slot.trim(), rows.into_iter().find(|r| r.key == normalize_key(id))) {
         ("", _) if let Some(s) = bg_slot(root.files) => s,
         ("", Some(r)) => r.fields[1].clone(),

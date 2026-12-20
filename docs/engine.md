@@ -45,7 +45,8 @@ fl-modman doctor                         # Proton launch options (never edits St
 descends single wrapper folders, ignores readme/image files, and stops at the first level that looks like one of the
 five types (Q7), case-insensitively, the most confident kind winning: `download/*.cpk` names present in the base →
 download; `.lua` files → lua module (every top-level `.lua` becomes a `lua.module`); a `stadium*` entry, or livecpk
-folders next to a Stadium Server `AddOn/` → stadium (needs `--team`; the slot defaults to the most frequent `bg/stNNN/`
+folders next to a Stadium Server `AddOn/` → stadium (needs `--team`, an id or a team name from the base rows' `# Name`
+comments; the slot defaults to the most frequent `bg/stNNN/`
 folder in the mod, e.g. `model/bg/st009/`, then to the team's base `map_teams` row; import prints the row); a livecpk top folder (`targets/fl27.toml` `livecpk_dirs`) → livecpk; a `.dll`/`.asi` or a file named like a
 game-root file → loose. Otherwise it fails with the candidate roots for `--root`. `--team` on anything but a generated
 stadium manifest is an error. `--manifest` copies the given `mod.toml` instead of generating one; it must load against

@@ -20,6 +20,16 @@ pub struct Row {
     pub fields: Vec<String>,
 }
 
+/// A team named by a row's trailing comment (`119, 001, Giuseppe Meazza, ... # Inter`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Team {
+    /// Normalized team id.
+    pub id: String,
+    pub name: String,
+    /// The row's stadium name (third field).
+    pub stadium: String,
+}
+
 impl MapTeams {
     pub fn parse(text: &str) -> Self {
         MapTeams {
@@ -44,6 +54,28 @@ impl MapTeams {
                 })
             })
             .collect()
+    }
+
+    /// The teams the rows name in their comment, one per id (its first row), sorted by name
+    /// (case-insensitive). Rows without a comment are left out.
+    pub fn teams(&self) -> Vec<Team> {
+        let mut teams: Vec<Team> = Vec::new();
+        for r in self.rows() {
+            let comment = self.lines[r.line].text.split_once('#').map(|c| c.1.trim());
+            let Some(name) = comment.filter(|c| !c.is_empty()) else {
+                continue;
+            };
+            if teams.iter().all(|t| t.id != r.key) {
+                let (id, stadium) = (r.key, r.fields[2].clone());
+                teams.push(Team {
+                    id,
+                    name: name.into(),
+                    stadium,
+                });
+            }
+        }
+        teams.sort_by_key(|t| (t.name.to_lowercase(), t.id.clone()));
+        teams
     }
 
     /// Removes the row lines in `remove` and appends the raw lines `append` after the last
@@ -138,6 +170,34 @@ mod tests {
             m.render(),
             "# head\r\n1, 001, A, A\r\n108, 002, Camp Nou, Camp Nou\t# Barcelona\r\n\r\n# end\r\n"
         );
+    }
+
+    #[test]
+    fn teams_by_name_from_the_row_comments() {
+        let text = "119,\t001,\tGiuseppe Meazza, Giuseppe Meazza\t# Inter\n\
+                    7, 002, A, A\n\
+                    119, 003, Other, Other # Inter\n";
+        let mut teams = MapTeams::parse(text).teams();
+        let inter = Team {
+            id: "119".into(),
+            name: "Inter".into(),
+            stadium: "Giuseppe Meazza".into(),
+        };
+        assert_eq!(
+            teams,
+            [inter],
+            "no comment, no entry; one entry per team id"
+        );
+        teams = MapTeams::parse(FL26).teams();
+        let names: Vec<_> = teams
+            .iter()
+            .map(|t| (t.name.as_str(), t.id.as_str()))
+            .collect();
+        assert_eq!(
+            &names[..3],
+            [("Ajax", "116"), ("Barcelona", "108"), ("Italy NT", "12")]
+        );
+        assert_eq!(teams[1].stadium, "Spotify Camp Nou");
     }
 
     #[test]

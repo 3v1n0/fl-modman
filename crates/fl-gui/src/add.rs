@@ -1,16 +1,18 @@
 //! Add mod (grilling Q4): browse to an archive or folder → import → preview (root, type, files,
 //! conflicts) → keep or discard. Ambiguous roots are picked from the candidates; a stadium
-//! asks its team id on the numeric picker. Nothing reaches the game until Apply.
+//! asks its team from the names in the base's `map_teams.txt` (or an id on the numeric picker).
+//! Nothing reaches the game until Apply.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::Ui;
+use fl_core::codec::map_teams::{MapTeams, Team};
 use fl_core::import::{Imported, Options, import};
 use fl_core::kinds::Kind;
 use fl_core::manifest::Package;
 
-use crate::app::{App, Tab, home};
+use crate::app::{App, Cache, Tab, home};
 use crate::input::Action;
 use crate::ui::{self, Row};
 use crate::widgets::{Browser, NumPicker};
@@ -18,6 +20,9 @@ use crate::widgets::{Browser, NumPicker};
 pub enum Stage {
     Browse,
     Roots(Vec<(String, Kind)>),
+    /// A stadium's team, from the names in the base rows' comments.
+    Teams(Vec<Team>),
+    /// A stadium's team id, typed.
     Team(NumPicker),
     Preview(Box<Imported>),
 }
@@ -43,6 +48,16 @@ impl Default for Add {
             src: None,
             root: None,
         }
+    }
+}
+
+/// The team question of a stadium: the named teams of the base, else the id picker.
+pub fn team_stage(cache: Option<&Cache>) -> Stage {
+    let doc = cache.and_then(|c| c.base.docs.get(&c.t.map_teams));
+    let teams = doc.map(|d| MapTeams::parse(&d.text).teams());
+    match teams.filter(|t| !t.is_empty()) {
+        Some(t) => Stage::Teams(t),
+        None => Stage::Team(NumPicker::new(5, 0)),
     }
 }
 
@@ -130,6 +145,32 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     start(app, None);
                 }
                 None => app.add.stage = Stage::Roots(roots),
+            }
+        }
+        Stage::Teams(teams) => {
+            ui.heading("This is a stadium: which team plays there?");
+            let mut picked = None;
+            ui::body(ui, |ui| {
+                ui::card(ui, "Teams in map_teams.txt", |ui| {
+                    let typed = Row::new("Type a team id", "a team not in the list");
+                    if typed.nav(ui, &mut app.nav) {
+                        picked = Some(None);
+                    }
+                    for t in &teams {
+                        let label = format!("{} ({}) - {}", t.name, t.id, t.stadium);
+                        if Row::new(label, "").nav(ui, &mut app.nav) {
+                            picked = Some(Some(t.id.clone()));
+                        }
+                    }
+                })
+            });
+            match picked {
+                Some(Some(id)) => start(app, Some(id)),
+                Some(None) => {
+                    app.add.stage = Stage::Team(NumPicker::new(5, 0));
+                    app.nav.reset();
+                }
+                None => app.add.stage = Stage::Teams(teams),
             }
         }
         Stage::Team(mut picker) => {

@@ -155,7 +155,8 @@ fl-modman check                           # placed files by content, the rest by
 fl-modman check --full                    # read every game file (slow)
 ```
 
-Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]`. Without a slot, fl-modman takes the
+Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]` (or the team name as in
+`map_teams.txt`, e.g. `--team Inter`). Without a slot, fl-modman takes the
 one the stadium's own `bg/stNNN` folders use, then the team's current stadium.
 All commands: `fl-modman --help` and [docs/engine.md](docs/engine.md).
 
