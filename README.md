@@ -64,8 +64,10 @@ its type and adds it at the bottom of the list. Mods with odd layouts take a sma
 <img src="media/history.webp" width="100%" alt="History: generations 23, 22 and 21, each with the mods it applied and how long ago, and Go back to this">
 
 **Each Apply is a numbered generation.** Pick one and press **Go back to this** to return to it,
-files and mod list included. A game update or a file you changed by hand is detected as drift, and
-fl-modman asks before it touches anything.
+files and mod list included. Like Mod Organizer 2 and Vortex, fl-modman watches only the files it
+placed and the files it is about to change: a game update or a hand edit to one of those is detected
+as drift, and fl-modman asks before it touches anything. Files the game rewrites while you play
+(caches, logs) do not block an apply or a rollback; `fl-modman check` still lists them.
 
 ## Game settings
 

@@ -25,11 +25,13 @@ struct Check {
 }
 
 impl Workspace {
-    /// Plans `list` against the disk; drift is every expected path, and every path the plan
-    /// touches, whose content differs from the last complete generation. Only the paths fl-modman
-    /// knows (base, last generation, every mod's puts, the documents) are stat'ed: no folder walk.
-    /// An unhashed base file is unchanged while its size and mtime are, and is hashed (once,
-    /// through `hashes.json`) when the plan touches it.
+    /// Plans `list` against the disk; drift is every path fl-modman placed (the last complete
+    /// generation's files), every path the plan touches and the exe (its hash guards mods),
+    /// whose content differs from the expected tree. A base file no mod placed and the plan leaves as
+    /// it is (a cache the game rewrites) is neither restored nor drift, as in MO2 and Vortex.
+    /// Only the paths fl-modman knows (base, last generation, every mod's puts, the documents)
+    /// are stat'ed: no folder walk. An unhashed base file is unchanged while its size and mtime
+    /// are, and is hashed (once, through `hashes.json`) when the plan touches it.
     fn check(&self, list: &[String]) -> Result<Check> {
         crate::lap("start");
         let mut base = self.base()?;
@@ -38,8 +40,13 @@ impl Workspace {
         crate::lap("packages");
         let desired = build(&self.t, &base, &pkgs, list)?;
         crate::lap("build");
+        let placed = self.last()?.unwrap_or_default().files;
         let mut expected = base.files.clone();
-        expected.extend(self.last()?.unwrap_or_default().files);
+        expected.extend(placed.clone());
+        // An interrupted generation may have written its files too (recover undoes them).
+        let pending = self.history()?.into_iter().map(|g| g.1);
+        let pending = pending.filter(|g| g.status == Status::InProgress);
+        let owned: BTreeSet<String> = pending.flat_map(|g| g.files.into_keys()).collect();
         crate::lap("history");
         let puts = pkgs.values().flat_map(|p| p.puts.keys());
         let docs = [&self.t.sider_ini, &self.t.map_teams];
@@ -51,14 +58,19 @@ impl Workspace {
         let mut plan = plan(&self.t, &base, &pkgs, &desired, &cur);
         crate::lap("plan");
         let (want, t) = (desired.manifest(), &self.t);
-        // Runtime-rewritten files keep their edits while we want what we wanted last time.
+        let b3 = |m: &TreeManifest, p: &str| m.get(p).map(|h| h.b3.clone());
+        // Runtime-rewritten files keep their edits while we want what we wanted last time, and
+        // a base file fl-modman never placed is not put back when the game changed it.
         plan.ops.retain(|op| {
             let p = op.path();
-            !(t.drift_ignored(p) && cur.contains_key(p) && expected.get(p) == want.get(p))
+            let ignored = t.drift_ignored(p) && cur.contains_key(p);
+            let owned = placed.contains_key(p) || owned.contains(p);
+            let untouched = !owned && base.files.contains_key(p);
+            !((ignored || untouched) && b3(&expected, p) == b3(&want, p))
         });
         let touched = plan.ops.iter().map(Op::path);
-        let paths: BTreeSet<&str> = expected.keys().map(String::as_str).chain(touched).collect();
-        let b3 = |m: &TreeManifest, p: &str| m.get(p).map(|h| h.b3.clone());
+        let paths = placed.keys().map(String::as_str).chain(touched);
+        let paths: BTreeSet<&str> = paths.chain([t.exe.as_str()]).collect();
         let drift = paths
             .into_iter()
             .filter(|p| !t.drift_ignored(p) && b3(&cur, p) != b3(&expected, p));

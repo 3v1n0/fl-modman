@@ -236,7 +236,8 @@ fn run(cli: Cli) -> Result<()> {
             if !game.is_empty() {
                 return Err(input(
                     "game files differ from what fl-modman expects: `restore` puts back what \
-                     it placed, `accept-drift` takes the changes",
+                     it placed, `accept-drift` takes the changes to it; a base file no mod \
+                     placed (a cache the game rewrites) does not block apply",
                 ));
             }
         }

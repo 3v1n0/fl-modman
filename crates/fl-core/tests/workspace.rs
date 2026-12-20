@@ -131,11 +131,22 @@ fn the_running_game_is_its_process_name_not_a_mention() {
     }
 }
 
-fn interrupt(ws: &Workspace, n: u32, mods: &[&str]) {
+/// Writes generation `n` as apply does before it writes the game: in progress, with the paths it
+/// is about to place (`files`).
+fn interrupt(ws: &Workspace, n: u32, mods: &[&str], files: &[(&str, &str)]) {
     let mods = mods.iter().map(|m| m.to_string()).collect();
+    let files = files.iter().map(|(p, body)| {
+        let h = fl_core::base::FileHash {
+            b3: fl_core::hash::b3_bytes(body.as_bytes()),
+            size: body.len() as u64,
+            mtime: None,
+        };
+        (p.to_string(), h)
+    });
     let g = Generation {
         status: Status::InProgress,
         mods,
+        files: files.collect(),
         ..Default::default()
     };
     fs::write(
@@ -154,7 +165,7 @@ fn an_interrupted_apply_is_finished_or_rolled_back() {
 
     // Crash halfway through generation 2: the base cpk kept, the new one placed, nothing marked
     // complete.
-    interrupt(&ws, 2, &["faces", "commentary"]);
+    interrupt(&ws, 2, &["faces", "commentary"], &[(CPK, "new cpk")]);
     let kept = ws.dir.join("originals").join(CPK);
     fs::create_dir_all(kept.parent().unwrap()).unwrap();
     fs::copy(game.join(CPK), kept).unwrap();
@@ -165,7 +176,7 @@ fn an_interrupted_apply_is_finished_or_rolled_back() {
     assert_eq!(tree(&game), gen1);
     assert_eq!(ws.history().unwrap()[1].1.status, Status::RolledBack);
 
-    interrupt(&ws, 3, &["faces", "commentary"]);
+    interrupt(&ws, 3, &["faces", "commentary"], &[(CPK, "new cpk")]);
     assert_eq!(ws.recover(true).unwrap(), 3);
     assert_eq!(fs::read(game.join(CPK)).unwrap(), b"new cpk");
     ws.state.disabled.clear();
@@ -211,16 +222,21 @@ fn drift_is_refused_then_restored_or_accepted() {
     ws.state.mods.push("guarded".into());
     fs::write(game.join("Data/dt41_eng_all.cpk"), "patched").unwrap();
     fs::write(game.join("FL_2027.exe"), "new exe").unwrap();
+    // Only the exe is drift: its hash guards mods. No mod touches the cpk.
     let err = apply(&mut ws).unwrap_err().to_string();
     assert!(
-        err.contains("2 file(s) changed") && err.contains("FL_2027.exe"),
+        err.contains("1 file(s) changed") && err.contains("FL_2027.exe"),
         "{err}"
     );
-    let err = ws.restore().unwrap_err().to_string();
-    assert!(err.contains("no copy kept"), "{err}");
+    ws.restore().unwrap();
+    assert_eq!(
+        fs::read(game.join("Data/dt41_eng_all.cpk")).unwrap(),
+        b"patched",
+        "restore leaves a base file no mod placed as it is"
+    );
 
     let accepted = ws.accept_drift().unwrap();
-    assert_eq!(accepted, ["Data/dt41_eng_all.cpk", "FL_2027.exe"]);
+    assert_eq!(accepted, ["FL_2027.exe"]);
     assert_ne!(ws.base().unwrap().exe_sha256.unwrap(), exe);
     let (plan, _) = ws.apply(&ws.enabled(), "apply", true, true).unwrap();
     assert!(
@@ -242,6 +258,84 @@ fn drift_is_refused_then_restored_or_accepted() {
         fs::read(game.join("SiderAddons/modules/camera.ini")).unwrap(),
         b"runtime"
     );
+}
+
+/// A base file no mod places, rewritten by the game while it runs (an add-on cache).
+const CACHE: &str = "SiderAddons/livecpk/root/common/etc/base.bin";
+
+#[test]
+fn a_base_file_no_mod_touches_is_not_drift() {
+    let (game, mut ws) = setup("ws-untouched");
+    assert_eq!(apply(&mut ws).unwrap(), Some(1));
+    let gen1 = tree(&game);
+
+    // The game rewrites a file and deletes another after a match.
+    fs::write(game.join(CACHE), "rewritten by the game").unwrap();
+    fs::remove_file(game.join("SiderAddons/livecpk/Next Gen Graphics/common/render/thumbnail.dds"))
+        .unwrap();
+    assert_eq!(
+        apply(&mut ws).unwrap(),
+        Some(2),
+        "apply needs no accept-drift"
+    );
+    ws.state.disabled = ws.state.mods.iter().cloned().collect();
+    assert_eq!(apply(&mut ws).unwrap(), Some(3), "disable all + apply");
+    assert!(!game.join(FACE).exists());
+    assert_eq!(
+        fs::read(game.join(CACHE)).unwrap(),
+        b"rewritten by the game"
+    );
+
+    // History stays usable: rollback to 1 checks and writes only what gen 1 placed.
+    ws.rollback(1, true).unwrap();
+    let mut now = tree(&game);
+    assert_eq!(now.remove(CACHE).unwrap(), b"rewritten by the game");
+    let mut want = gen1.clone();
+    want.remove(CACHE);
+    want.remove("SiderAddons/livecpk/Next Gen Graphics/common/render/thumbnail.dds");
+    assert_eq!(now, want);
+
+    // A file fl-modman placed and edited by hand is still drift, and only it.
+    fs::write(game.join(FACE), "hand edit").unwrap();
+    let err = apply(&mut ws).unwrap_err().to_string();
+    assert!(
+        err.contains(FACE) && err.contains("1 file(s) changed"),
+        "{err}"
+    );
+    ws.restore().unwrap();
+    assert_eq!(fs::read(game.join(FACE)).unwrap(), b"face");
+
+    // check still reports the game's own changes (informational there).
+    let (_, bad) = ws.check_game(false).unwrap();
+    assert!(bad.iter().any(|b| b.contains(CACHE)), "{bad:?}");
+
+    // A rollback still checks every path it writes: a base file restored at generation 3 and
+    // changed since is drift for a rollback to 1 (which replaces it).
+    ws.state.disabled = ws.state.mods.iter().cloned().collect();
+    apply(&mut ws).unwrap();
+    fs::write(game.join(CPK), "patched").unwrap();
+    let err = ws.rollback(1, true).unwrap_err().to_string();
+    assert!(err.contains(CPK) && !err.contains(CACHE), "{err}");
+    assert!(!game.join(FACE).exists(), "nothing written");
+}
+
+#[test]
+fn a_base_file_the_plan_replaces_is_still_drift_when_changed() {
+    let (game, mut ws) = setup("ws-touched");
+    let before = tree(&game);
+    fs::write(game.join(CPK), "game update").unwrap();
+    let err = apply(&mut ws).unwrap_err().to_string();
+    assert!(
+        err.contains(CPK) && err.contains("1 file(s) changed"),
+        "{err}"
+    );
+    let mut now = tree(&game);
+    assert_eq!(
+        now.insert(CPK.into(), before[CPK].clone()).unwrap(),
+        b"game update"
+    );
+    assert_eq!(now, before, "nothing written");
+    assert!(!ws.dir.join("originals").join(CPK).exists());
 }
 
 const PAYLOAD: &str = "mods/faces/Faces Pack/common/character0/face.bin";

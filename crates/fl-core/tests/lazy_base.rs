@@ -116,19 +116,18 @@ fn a_base_file_whose_size_or_mtime_moved_is_drift() {
     assert_eq!(ws.accept_drift().unwrap(), [CPK]);
     assert!(ws.base().unwrap().files[CPK].known());
 
-    // Same size, other bytes, on an untouched base file.
+    // Same size, other bytes, on a base file no mod touches: not drift (apply leaves it), but
+    // `check` reports it.
     let dt = game.join("Data/dt41_eng_all.cpk");
     let len = fs::metadata(&dt).unwrap().len() as usize;
     fs::write(&dt, vec![b'x'; len]).unwrap();
     set_mtime(&dt, mtime(&dt) + Duration::from_secs(60));
-    match apply(&mut ws) {
-        Err(Error::Drift(paths)) => assert_eq!(paths, ["Data/dt41_eng_all.cpk"]),
-        other => panic!("{other:?}"),
-    }
+    apply(&mut ws).unwrap();
+    assert_eq!(fs::read(&dt).unwrap(), vec![b'x'; len]);
+    let (_, bad) = ws.check_game(false).unwrap();
+    assert_eq!(bad, ["Data/dt41_eng_all.cpk: content changed"]);
 
     // A base file with a known hash whose mtime moved is hashed to confirm: not drift.
-    ws.accept_drift().unwrap();
-    apply(&mut ws).unwrap();
     for p in [game.join(MAP_TEAMS), dt] {
         set_mtime(&p, mtime(&p) + Duration::from_secs(60));
     }

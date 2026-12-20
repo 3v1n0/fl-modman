@@ -60,11 +60,17 @@ temp file + rename, never in place (the LAB instance shares hardlinks with the s
 .dll` are hardlinked when on one filesystem; everything else is copied; never symlinks. Folders emptied by a delete
 are removed.
 
-**Drift.** Every path of the last complete generation's expected tree, and every path the plan would touch, must
-match the disk. A base file without a hash matches while its size and mtime equal the snapshot's (not read); a change
-to either is drift, as there is no content to compare. A file with a known hash is compared by hash through
-`hashes.json` (a new mtime over the same content is not drift). A base file the plan replaces or removes is hashed
-before apply writes anything, so `originals/` keeps content with a known hash. Plans stat only the paths fl-modman knows (base, last generation, every mod's puts, the documents),
+**Drift.** Only the paths that matter to the operation are checked, as Mod Organizer 2 and Vortex track only what
+they deploy: every path the last complete generation placed (its `files`, the documents included when they differ from
+the base), every path the plan would write, replace or remove, and the exe (its hash guards exe-bound mods). A base file
+no mod placed and the plan leaves alone (a cache, log or add-on file the game rewrites while it runs) is not drift and
+is not put back: apply, rollback, restore and recover leave it as it is, so a match never blocks apply nor costs the
+history. `check` still reports it. A base file without a hash matches while its size and mtime equal the snapshot's
+(not read); a change to either is drift, as there is no content to compare. A file with a known hash is compared by
+hash through `hashes.json` (a new mtime over the same content is not drift). A base file the plan replaces or removes
+is hashed before apply writes anything, so `originals/` keeps content with a known hash, and one changed since the base
+(a game update) is drift before anything is written. Recover also puts back the files an interrupted generation
+recorded. Plans stat only the paths fl-modman knows (base, last generation, every mod's puts, the documents),
 never walking folders: files added by hand outside them are not seen (and never deleted). `FL_MODMAN_TIMING=1`
 prints the time of each phase to stderr. `drift_ignore` globs (Sider module `.ini` files rewritten at runtime) are never drift and keep their
 runtime content while the wanted content does not change. `accept-drift` takes the drifted files as the new base
@@ -72,14 +78,15 @@ runtime content while the wanted content does not change. `accept-drift` takes t
 new exe hash disables exe-guarded mods with a warning. `restore` re-applies the last complete generation; it fails
 for changed base files that were never kept (use `accept-drift`).
 
-**Check.** `check` rehashes every mod payload against its `index.json` and every file the last complete generation
-placed (ignoring `hashes.json`), and compares the other expected game files as drift does (size + mtime; hashed
+**Check.** `check` verifies the whole game: it rehashes every mod payload against its `index.json` and every file the
+last complete generation placed (ignoring `hashes.json`), and compares every other expected game file as drift does (size + mtime; hashed
 through the cache when those moved and a hash is known). `check --full` hashes every expected game file, so it also
 catches a same-size, same-mtime edit of a file with a known hash, and records in the base the hashes it lacked (its
-only write; the base id stays). Both exit non-zero on a mismatch; `drift_ignore` files are skipped.
+only write; the base id stays). Both exit non-zero on a mismatch, a base file no mod placed included (there it is
+informational: apply does not block on it); `drift_ignore` files are skipped.
 
-**Undo.** `rollback N` re-applies generation N's mods through apply (with the drift check) and makes them the list,
-the other mods disabled. Generations made before an `accept-drift` cannot be rolled back to.
+**Undo.** `rollback N` re-applies generation N's mods through apply (with the drift check on every path it writes or
+removes) and makes them the list, the other mods disabled. Generations made before an `accept-drift` cannot be rolled back to.
 
 **Settings.** `{prefix}/drive_c/users/*/Documents/SPGAME/Football Life/settings.dat` (`crates/fl-core/src/codec/settings_dat.rs`):
 `resolution=WxH fullscreen fps_game=30|60 fps_replay vsync=off|on1|on2 hdr sound_buffer xinput p2p udp_port auto_udp
@@ -137,7 +144,7 @@ cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 
 Tests run on synthetic trees copied into the cargo tmpdir (never a real game): codec round trips, fixture plans,
 conflicts, T5/T7 property tests (seeded xorshift), import of each type (wrappers, ambiguity, zip, 7z, a Stadium Server folder, `--team` misuse, `--manifest`), apply →
-disable all → rollback byte-identical round trip, crash recovery, drift refuse/restore/accept, hardlink vs copy, the
+disable all → rollback byte-identical round trip, crash recovery, drift refuse/restore/accept, a base file no mod touches changing without blocking apply or rollback, hardlink vs copy, the
 running-game check, a synthetic 612-byte `settings.dat` and 19-byte `GRAPHICS000000` (the spec's preset rows byte for byte), discovery on a synthetic home, the payload index (plan unchanged by a same-size payload edit that `check` reports,
 lazy index migration), the lazy base (init reads no file contents, touched base files hashed and kept, size/mtime
 drift, a schema-1 base fixture still applying and rolling back, `check` vs `check --full`), and one CLI end-to-end
