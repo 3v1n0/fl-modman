@@ -75,9 +75,28 @@ fn init_import_apply_history_settings() {
     );
     let (ok, out) = fl(&root, &["-w", ws, "check"]);
     assert!(
-        ok && out.contains("1 mod(s), 1 file(s) hashed, 0 mismatch"),
+        ok && out.contains("1 mod(s), 1 file(s) hashed, 0 mismatch")
+            && out.contains("16 game file(s) checked, 0 mismatch"),
         "{out}"
     );
+    let (ok, out) = fl(&root, &["-w", ws, "check", "--full"]);
+    assert!(
+        ok && out.contains("game file(s) checked, 0 mismatch"),
+        "{out}"
+    );
+    let (ok, out) = fl(&root, &["check", "--help"]);
+    assert!(
+        ok && out.contains("--full") && out.contains("size and mtime"),
+        "{out}"
+    );
+    let (gone, away) = (game.join("SiderAddons/sider.dll"), root.join("sider.dll"));
+    fs::rename(&gone, &away).unwrap();
+    let (ok, out) = fl(&root, &["-w", ws, "check"]);
+    assert!(
+        !ok && out.contains("SiderAddons/sider.dll: missing") && out.contains("accept-drift"),
+        "{out}"
+    );
+    fs::rename(&away, &gone).unwrap(); // keeps the mtime: unchanged again
     let (ok, out) = fl(&root, &["-w", ws, "apply"]);
     assert!(
         ok && out.contains("re-run with --yes")

@@ -10,12 +10,12 @@ engine behind the future GUI and a dev/test tool, not a polished user interface.
 | Path | Contents |
 |---|---|
 | `state.toml` | `game`, `prefix`, `base` (snapshot file), `mods` (ordered list), `disabled` (set). |
-| `base-<id>.json` | Base snapshot: path → BLAKE3 + size, `sider.ini`/`map_teams.txt` text, exe SHA-256. Taken as-is at init; hand-installed mods are frozen into it (Q8). `accept-drift` writes a new one. |
+| `base-<id>.json` | Base snapshot (schema 2): path → size + mtime, plus a BLAKE3 once the file was hashed; `sider.ini`/`map_teams.txt` text (and hash), exe SHA-256. Taken as-is at init without reading other file contents (58,601 files took 462 s when init hashed them all); hand-installed mods are frozen into it (Q8). A plan hashes the base files it replaces or removes, and apply saves those hashes into the same file (the id stays). `accept-drift` writes a new one. Schema 1 (every file hashed, no mtime) is still read as is. |
 | `mods/<id>/` | Payload + `mod.toml` (`docs/mod-toml.md`). The id is the folder name. Immutable once imported. |
 | `mods/<id>/index.json` | Payload index: path → BLAKE3 + size, written at import (Q20a). Plan, conflicts and the GUI read it and never rehash payloads; a mod without one gets it built once on first load. |
 | `originals/<path>` | A base file, kept once just before a mod first replaces it. Undo copies it back. |
 | `history/NNNN.toml` | A generation: `status` (`in-progress`, `complete`, `rolled-back`), `note`, `base`, `mods` (the mods in effect), `files` (paths whose expected content differs from the base). Base + `files` = the full expected tree. |
-| `hashes.json` | Hash cache: path → size, mtime, BLAKE3. Files are rehashed only when size or mtime change; rewritten only when it changed. |
+| `hashes.json` | Hash cache: path → size, mtime, BLAKE3 of the known paths a plan hashed. Files are rehashed only when size or mtime change; rewritten only when it changed. Init does not write it. |
 | `staging/` | Import scratch space. Deleted after a successful import. |
 | `settings.dat.bak-<ms>`, `GRAPHICS000000.bak-<ms>` | A copy of each file a `settings set` changes, taken before it writes. |
 
@@ -34,7 +34,7 @@ fl-modman apply [--yes]                  # without --yes: print the plan only
 fl-modman history | rollback <N> [--yes]
 fl-modman recover --finish | --rollback  # after an interrupted apply
 fl-modman accept-drift | restore
-fl-modman check                          # rehash every mod payload against its index.json (read-only)
+fl-modman check [--full]                 # mod payloads and placed files by hash, the rest of the game by size + mtime
 fl-modman settings get | settings set key=value ...
 fl-modman doctor                         # Proton launch options (never edits Steam files)
 ```
@@ -61,13 +61,22 @@ temp file + rename, never in place (the LAB instance shares hardlinks with the s
 are removed.
 
 **Drift.** Every path of the last complete generation's expected tree, and every path the plan would touch, must
-match the disk. Plans stat only the paths fl-modman knows (base, last generation, every mod's puts, the documents),
+match the disk. A base file without a hash matches while its size and mtime equal the snapshot's (not read); a change
+to either is drift, as there is no content to compare. A file with a known hash is compared by hash through
+`hashes.json` (a new mtime over the same content is not drift). A base file the plan replaces or removes is hashed
+before apply writes anything, so `originals/` keeps content with a known hash. Plans stat only the paths fl-modman knows (base, last generation, every mod's puts, the documents),
 never walking folders: files added by hand outside them are not seen (and never deleted). `FL_MODMAN_TIMING=1`
 prints the time of each phase to stderr. `drift_ignore` globs (Sider module `.ini` files rewritten at runtime) are never drift and keep their
 runtime content while the wanted content does not change. `accept-drift` takes the drifted files as the new base
 (their stale `originals/` are dropped) and records an `accept-drift` generation; the next apply re-applies the mods. A
 new exe hash disables exe-guarded mods with a warning. `restore` re-applies the last complete generation; it fails
 for changed base files that were never kept (use `accept-drift`).
+
+**Check.** `check` rehashes every mod payload against its `index.json` and every file the last complete generation
+placed (ignoring `hashes.json`), and compares the other expected game files as drift does (size + mtime; hashed
+through the cache when those moved and a hash is known). `check --full` hashes every expected game file, so it also
+catches a same-size, same-mtime edit of a file with a known hash, and records in the base the hashes it lacked (its
+only write; the base id stays). Both exit non-zero on a mismatch; `drift_ignore` files are skipped.
 
 **Undo.** `rollback N` re-applies generation N's mods through apply (with the drift check) and makes them the list,
 the other mods disabled. Generations made before an `accept-drift` cannot be rolled back to.
@@ -130,8 +139,10 @@ Tests run on synthetic trees copied into the cargo tmpdir (never a real game): c
 conflicts, T5/T7 property tests (seeded xorshift), import of each type (wrappers, ambiguity, zip, 7z, a Stadium Server folder, `--team` misuse, `--manifest`), apply →
 disable all → rollback byte-identical round trip, crash recovery, drift refuse/restore/accept, hardlink vs copy, the
 running-game check, a synthetic 612-byte `settings.dat` and 19-byte `GRAPHICS000000` (the spec's preset rows byte for byte), discovery on a synthetic home, the payload index (plan unchanged by a same-size payload edit that `check` reports,
-lazy index migration), and one CLI end-to-end run. `cargo test --release -p fl-core --test bench -- --ignored
---nocapture` times plan on a synthetic 16,000-file / 1 GiB mod (`FL_BENCH_FILES`, `FL_BENCH_KIB`).
+lazy index migration), the lazy base (init reads no file contents, touched base files hashed and kept, size/mtime
+drift, a schema-1 base fixture still applying and rolling back, `check` vs `check --full`), and one CLI end-to-end
+run. `cargo test --release -p fl-core --test bench -- --ignored --nocapture` times plan on a synthetic 16,000-file /
+1 GiB mod (`FL_BENCH_FILES`, `FL_BENCH_KIB`) and init on a 20,000-file game (`FL_BENCH_GAME_FILES`; 60 ms on Linux).
 
 ## Removed earlier (grilling Q13)
 

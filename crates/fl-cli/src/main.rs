@@ -107,8 +107,13 @@ enum Cmd {
         action: String,
         pairs: Vec<String>,
     },
-    /// Rehash every mod payload and report files that differ from its index (read-only).
-    Check,
+    /// Rehash every mod payload and every file fl-modman placed in the game; compare the other
+    /// game files by size and mtime. Reports what differs.
+    Check {
+        /// Hash every game file and compare its content (slow; records the base hashes it lacked).
+        #[arg(long)]
+        full: bool,
+    },
     /// Check the Proton launch options FL27 needs.
     Doctor,
 }
@@ -211,14 +216,23 @@ fn run(cli: Cli) -> Result<()> {
                 drift.len()
             );
         }
-        Cmd::Check => {
+        Cmd::Check { full } => {
             let (n, bad) = ws.check_mods()?;
             bad.iter().for_each(|b| println!("  ! {b}"));
             let m = ws.state.mods.len();
             println!("{m} mod(s), {n} file(s) hashed, {} mismatch(es)", bad.len());
+            let (g, game) = ws.check_game(full)?;
+            game.iter().for_each(|b| println!("  ! {b}"));
+            println!("{g} game file(s) checked, {} mismatch(es)", game.len());
             if !bad.is_empty() {
                 return Err(input(
                     "mod payloads differ from their index; re-import them",
+                ));
+            }
+            if !game.is_empty() {
+                return Err(input(
+                    "game files differ from what fl-modman expects: `restore` puts back what \
+                     it placed, `accept-drift` takes the changes",
                 ));
             }
         }

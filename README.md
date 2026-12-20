@@ -97,7 +97,7 @@ game instead of copied when both are on the same drive. Details in
 3. Run it. For Gaming Mode, add it to Steam as a non-Steam game.
 
 On the first run it looks for FL27 installs, lets you pick one and takes a snapshot of the game as
-it is. That snapshot is your base.
+it is: the name, size and date of every file, in a few seconds. That snapshot is your base.
 
 zip, 7z and rar work out of the box (rar through the bundled [rars](https://crates.io/crates/rars)).
 An archive with a password is not opened: extract it with 7-Zip or WinRAR and add the folder.
@@ -148,6 +148,8 @@ fl-modman apply --yes                     # write it as a new generation
 
 fl-modman history                         # list generations
 fl-modman rollback 1 --yes                # go back to generation 1
+fl-modman check                           # placed files by content, the rest by size and date
+fl-modman check --full                    # read every game file (slow)
 ```
 
 Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]`.
@@ -165,7 +167,9 @@ Re-import them to manage them.
 
 - fl-modman refuses to apply while the game is running.
 - A game file a mod replaces is saved first, in `<workspace>/originals/`, so undo can restore it.
-  This covers only files that were in the base snapshot taken at `init`.
+  This covers only files that were in the base snapshot taken at `init`. A file is read and its
+  hash recorded the first time a mod replaces it; until then a change in size or date counts as
+  changed.
 - Archives are extracted into an empty folder and rejected if they hold symlinks or paths that
   point outside it.
 - fl-modman does not edit Steam files. `fl-modman doctor` prints the Proton launch options to paste

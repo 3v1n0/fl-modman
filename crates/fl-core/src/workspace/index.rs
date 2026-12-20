@@ -48,8 +48,14 @@ impl Package {
 }
 
 /// Every index key must already be a normalized relative path (no `..`, no absolute path, no
-/// `\` or `.` parts): an edited `index.json` must not point outside the mod folder.
+/// `\` or `.` parts): an edited `index.json` must not point outside the mod folder. Every entry
+/// needs a hash: an empty one would match an unhashed base file.
 fn checked_index(id: &str, files: TreeManifest) -> Result<TreeManifest> {
+    if let Some(key) = files.iter().find(|(_, h)| !h.known()).map(|f| f.0) {
+        return Err(Error::Manifest(format!(
+            "{id}: {INDEX} entry {key:?} has no hash"
+        )));
+    }
     for key in files.keys() {
         if paths::normalize(key).ok().as_deref() != Some(key.as_str()) {
             return Err(Error::Manifest(format!(
@@ -66,7 +72,12 @@ pub fn hash_payload(dir: &Path) -> Result<TreeManifest> {
     let mut visit = |rel: &str, p: &Path, _: &fs::Metadata| {
         if rel != FILE_NAME && rel != INDEX {
             let (b3, size) = b3_file(p)?;
-            files.insert(rel.to_string(), FileHash { b3, size });
+            let h = FileHash {
+                b3,
+                size,
+                mtime: None,
+            };
+            files.insert(rel.to_string(), h);
         }
         Ok(())
     };

@@ -333,8 +333,7 @@ impl App {
         match act {
             Act::Init(game, prefix) => {
                 let dir = self.ws_dir_for(&game);
-                let label = "Scanning the game: the first run hashes every file (~78 GB can take \
-                             several minutes)…";
+                let label = "Scanning the game: listing its files (a few seconds)…";
                 self.run(label, move || opened(Workspace::init(&dir, &game, prefix)?));
             }
             Act::Open(dir) => self.open(dir),

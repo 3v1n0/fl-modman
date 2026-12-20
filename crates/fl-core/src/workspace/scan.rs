@@ -1,19 +1,31 @@
-//! Hashing the game tree (strictly read-only): the base snapshot, and the cached rescans that
-//! apply and drift use. `hashes.json` keeps path → size, mtime, BLAKE3.
+//! Reading the game tree (strictly read-only): the base snapshot (size and mtime of every file,
+//! no content read), and the cached hashes that apply, drift and `check` use. `hashes.json`
+//! keeps path → size, mtime, BLAKE3.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use super::Workspace;
 use crate::adapters::fs::{b3_file, read_json, sha256_file, walk_files, write_atomic};
-use crate::base::{FileHash, SCHEMA, Snapshot, TreeManifest, manifest_id, parse_version_file};
+use crate::base::{
+    FileHash, SCHEMA, SCHEMAS, Snapshot, TreeManifest, manifest_id, parse_version_file,
+};
 use crate::codec::DocText;
 use crate::error::{Error, Result, input, io};
+use crate::hash;
 use crate::target::Target;
 
 /// Path → (size, mtime in ns, BLAKE3): a file is rehashed only when its size or mtime moved.
 pub type HashCache = BTreeMap<String, (u64, u64, String)>;
+
+/// The mtime of `m` in ns since the Unix epoch; 0 if unknown. Init and plans both take it from
+/// `symlink_metadata` (on Windows a directory listing's copy can be stale, e.g. for hardlinks).
+fn mtime_ns(m: &fs::Metadata) -> u64 {
+    let since = m.modified().map(|t| t.duration_since(UNIX_EPOCH));
+    since.map_or(0, |d| d.map_or(0, |d| d.as_nanos() as u64))
+}
 
 /// Hashes the file `rel` with metadata `m` unless `cache` holds it with the same size and
 /// mtime, and records it in `fresh`.
@@ -24,41 +36,58 @@ fn hash_cached(
     cache: &HashCache,
     fresh: &mut HashCache,
 ) -> Result<FileHash> {
-    let since = m.modified().map(|t| t.duration_since(UNIX_EPOCH));
-    let mtime = since.map_or(0, |d| d.map_or(0, |d| d.as_nanos() as u64));
+    let mtime = mtime_ns(m);
     let b3 = match cache.get(rel) {
         Some((s, t, h)) if (*s, *t) == (m.len(), mtime) && mtime != 0 => h.clone(),
         _ => b3_file(path)?.0,
     };
     fresh.insert(rel.into(), (m.len(), mtime, b3.clone()));
-    Ok(FileHash { b3, size: m.len() })
+    Ok(FileHash {
+        b3,
+        size: m.len(),
+        mtime: None,
+    })
 }
 
-/// Hashes every file under `root` outside the user paths (read-only), reusing `cache`.
-/// Returns the files and the cache entries of this scan.
+/// Lists every file under `root` outside the user paths (read-only). With a `cache` each file
+/// is hashed (reusing it); without one only its size and mtime are recorded and no content is
+/// read (a file without an mtime is hashed). Returns the files and the cache entries made.
 pub fn scan_files(
     root: &Path,
     target: &Target,
-    cache: &HashCache,
+    cache: Option<&HashCache>,
     skipped: &mut Vec<String>,
 ) -> Result<(TreeManifest, HashCache)> {
     let (mut files, mut fresh) = (TreeManifest::new(), HashCache::new());
     let mut visit = |rel: &str, path: &Path, m: &fs::Metadata| {
-        if !target.is_user_path(rel) {
-            files.insert(rel.into(), hash_cached(rel, path, m, cache, &mut fresh)?);
+        if target.is_user_path(rel) {
+            return Ok(());
         }
+        let h = match (cache, mtime_ns(m)) {
+            (None, t) if t != 0 => FileHash {
+                size: m.len(),
+                mtime: Some(t),
+                ..Default::default()
+            },
+            (cache, _) => {
+                hash_cached(rel, path, m, cache.unwrap_or(&HashCache::new()), &mut fresh)?
+            }
+        };
+        files.insert(rel.into(), h);
         Ok(())
     };
     walk_files(root, "", &mut visit, skipped)?;
     Ok((files, fresh))
 }
 
-/// Like [`scan_files`] for the given `paths` only, without listing folders: a path that is
-/// missing or not a regular file is absent from the result.
+/// Like [`scan_files`] with a cache, for the given `paths` only, without listing folders: a
+/// path that is missing or not a regular file is absent from the result. A path whose unhashed
+/// `lazy` record still has the same size and mtime gets that record, unread.
 pub fn scan_paths<'a>(
     root: &Path,
     paths: impl IntoIterator<Item = &'a str>,
     cache: &HashCache,
+    lazy: &TreeManifest,
 ) -> Result<(TreeManifest, HashCache)> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     let (mut files, mut fresh) = (TreeManifest::new(), HashCache::new());
@@ -66,7 +95,11 @@ pub fn scan_paths<'a>(
         let path = root.join(rel);
         match path.symlink_metadata() {
             Ok(m) if m.is_file() => {
-                files.insert(rel.into(), hash_cached(rel, &path, &m, cache, &mut fresh)?);
+                let h = match lazy.get(rel) {
+                    Some(h) if h.same_stat(m.len(), mtime_ns(&m)) => h.clone(),
+                    _ => hash_cached(rel, &path, &m, cache, &mut fresh)?,
+                };
+                files.insert(rel.into(), h);
             }
             Ok(_) => {}
             Err(e) if matches!(e.kind(), NotFound | NotADirectory) => {}
@@ -76,34 +109,78 @@ pub fn scan_paths<'a>(
     Ok((files, fresh))
 }
 
-/// Hashes the game tree (or only `paths`), reusing `<ws_dir>/hashes.json` for files whose size
-/// and mtime did not move. The cache is rewritten only when it changed.
-pub(super) fn cached(
-    ws_dir: &Path,
-    game: &Path,
-    t: &Target,
-    paths: Option<&BTreeSet<&str>>,
-    skipped: &mut Vec<String>,
-) -> Result<TreeManifest> {
-    let path = ws_dir.join("hashes.json");
-    let cache: HashCache = read_json(&path).ok().flatten().unwrap_or_default();
-    let (files, fresh) = match paths {
-        Some(paths) => scan_paths(game, paths.iter().copied(), &cache)?,
-        None => scan_files(game, t, &cache, skipped)?,
-    };
-    if fresh != cache {
-        let json = serde_json::to_vec(&fresh).expect("cache serializes");
-        write_atomic(&path, &json)?;
+/// The unhashed entries of `files`.
+pub(super) fn lazy(files: &TreeManifest) -> TreeManifest {
+    let unhashed = files.iter().filter(|(_, h)| !h.known());
+    unhashed.map(|(p, h)| (p.clone(), h.clone())).collect()
+}
+
+/// `<ws_dir>/hashes.json`, or an empty cache.
+pub(super) fn load_cache(ws_dir: &Path) -> HashCache {
+    read_json(&ws_dir.join("hashes.json"))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+/// Replaces `hashes.json` with `fresh` (the entries of the last scan) if it differs from `old`.
+pub(super) fn save_cache(ws_dir: &Path, old: &HashCache, fresh: &HashCache) -> Result<()> {
+    if fresh != old {
+        let json = serde_json::to_vec(fresh).expect("cache serializes");
+        write_atomic(&ws_dir.join("hashes.json"), &json)?;
     }
-    Ok(files)
+    Ok(())
+}
+
+impl Workspace {
+    /// Compares the game with the expected tree (the base plus the last complete generation):
+    /// files fl-modman placed are rehashed, the rest is compared by size and mtime (hashed when
+    /// those moved and the hash is known). `full` hashes every file and records in the base the
+    /// hashes it lacked. Returns the number of files checked and one line per mismatch.
+    pub fn check_game(&self, full: bool) -> Result<(usize, Vec<String>)> {
+        let mut base = self.base()?;
+        let placed = self.last()?.unwrap_or_default().files;
+        let mut expected = base.files.clone();
+        expected.extend(placed.clone());
+        expected.retain(|p, _| !self.t.drift_ignored(p));
+        let mut cache = match full {
+            true => HashCache::new(),
+            false => load_cache(&self.dir),
+        };
+        cache.retain(|p, _| !placed.contains_key(p));
+        let (game, paths) = (&self.state.game, expected.keys().map(String::as_str));
+        let cur = scan_paths(game, paths, &cache, &lazy(&expected))?.0;
+        let bad = expected.iter().filter_map(|(p, want)| match cur.get(p) {
+            None => Some(format!("{p}: missing")),
+            Some(c) if c.b3 != want.b3 => Some(format!("{p}: content changed")),
+            Some(_) => None,
+        });
+        let bad = bad.collect();
+        if full {
+            let unread = cur
+                .iter()
+                .filter(|(_, h)| !h.known())
+                .map(|(p, _)| p.as_str());
+            let read = scan_paths(game, unread, &cache, &TreeManifest::new())?.0;
+            for (p, h) in &read {
+                if let Some(b) = base.files.get_mut(p) {
+                    b.b3 = h.b3.clone();
+                }
+            }
+            if !read.is_empty() {
+                self.write_base(&base)?;
+            }
+        }
+        Ok((expected.len(), bad))
+    }
 }
 
 impl Snapshot {
     /// Scans `root` read-only: hashes every file outside the user paths and reads the
-    /// managed documents and the identity files.
+    /// managed documents and the identity files. (Init records sizes and mtimes instead.)
     pub fn scan(root: &Path, target: &Target) -> Result<Self> {
         let mut skipped = Vec::new();
-        let files = scan_files(root, target, &HashCache::new(), &mut skipped)?.0;
+        let files = scan_files(root, target, Some(&HashCache::new()), &mut skipped)?.0;
         Self::from_files(root, target, files, skipped)
     }
 
@@ -133,13 +210,18 @@ impl Snapshot {
             let p = root.join(rel);
             fs::read(&p).map_err(io(&p))
         };
-        let has = |rel: &String| only(rel) && self.files.contains_key(rel);
+        // The documents are read anyway, so their hashes are always known.
         for doc in [&t.sider_ini, &t.map_teams].into_iter().filter(|d| only(d)) {
-            match self.files.contains_key(doc) {
-                true => self.docs.insert(doc.clone(), DocText::decode(&read(doc)?)),
-                false => self.docs.remove(doc),
+            match self.files.get_mut(doc) {
+                Some(f) => {
+                    let bytes = read(doc)?;
+                    f.b3 = hash::b3_bytes(&bytes);
+                    self.docs.insert(doc.clone(), DocText::decode(&bytes))
+                }
+                None => self.docs.remove(doc),
             };
         }
+        let has = |rel: &String| only(rel) && self.files.contains_key(rel);
         if only(&t.exe) {
             let exe = has(&t.exe).then(|| sha256_file(&root.join(&t.exe)));
             self.exe_sha256 = exe.transpose()?;
@@ -160,7 +242,7 @@ impl Snapshot {
             path: path.into(),
             source,
         })?;
-        if snap.schema != SCHEMA {
+        if !SCHEMAS.contains(&snap.schema) {
             return Err(input(format!(
                 "{}: unsupported snapshot schema {}",
                 path.display(),

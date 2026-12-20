@@ -1,5 +1,6 @@
 //! Tree hash manifests and the base snapshot: the first-run scan of the game dir, with any
-//! hand-installed mods frozen inside it (grilling Q8). Scanning is `workspace::scan`.
+//! hand-installed mods frozen inside it (grilling Q8). The base is lazy: files are hashed when a
+//! plan first touches them. Scanning is `workspace::scan`.
 
 use std::collections::BTreeMap;
 
@@ -8,12 +9,33 @@ use serde::{Deserialize, Serialize};
 use crate::codec::DocText;
 use crate::hash;
 
-pub const SCHEMA: u32 = 1;
+/// Schema 2 base files may hold no hash (`b3` empty) but their mtime; schema 1 hashed every
+/// file. Both are read.
+pub const SCHEMA: u32 = 2;
+pub const SCHEMAS: [u32; 2] = [1, SCHEMA];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A file's BLAKE3 and size. In a base snapshot `b3` is empty until the file is first hashed
+/// (init records size and mtime only); such a file is unchanged while its size and mtime are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileHash {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub b3: String,
     pub size: u64,
+    /// Modification time in ns since the Unix epoch, recorded by init.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtime: Option<u64>,
+}
+
+impl FileHash {
+    /// Whether the content hash is known.
+    pub fn known(&self) -> bool {
+        !self.b3.is_empty()
+    }
+
+    /// Whether a file of `size` and `mtime` still is this unhashed record.
+    pub fn same_stat(&self, size: u64, mtime: u64) -> bool {
+        !self.known() && self.size == size && self.mtime == Some(mtime) && mtime != 0
+    }
 }
 
 /// Path (relative, `/`-separated) → content hash. User paths are never included.

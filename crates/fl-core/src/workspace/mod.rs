@@ -1,6 +1,6 @@
 //! The workspace next to the game (grilling Q11): `state.toml`, the base snapshot, `mods/<id>/`
 //! (`index`), `originals/` (base files a mod replaced, for undo), `history/NNNN.toml`
-//! (generations) and `hashes.json` (`scan`). `apply` records an in-progress generation, applies
+//! (generations) and `hashes.json` (`scan`, which also holds `check_game`). `apply` records an in-progress generation, applies
 //! file by file and marks it complete (Q12), behind a drift check against the last complete one
 //! (Q9). `import` adds mods, `settings` edits the game's settings files, `usage` measures the
 //! workspace on disk.
@@ -62,7 +62,8 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// Creates the workspace and takes the base snapshot of the game tree as it is (Q8).
+    /// Creates the workspace and records the base snapshot of the game tree as it is (Q8):
+    /// sizes and mtimes, the documents and the exe hash, no other file content.
     pub fn init(dir: &Path, game: &Path, prefix: Option<PathBuf>) -> Result<Self> {
         let t = Target::fl27();
         let game = canonical(game).map_err(io(game))?;
@@ -79,8 +80,10 @@ impl Workspace {
         if dir.starts_with(&game) {
             return Err(input("the workspace must be outside the game tree"));
         }
+        // Size and mtime only: hashing every game file took minutes (files are hashed when a
+        // plan first touches them).
         let mut skipped = Vec::new();
-        let files = scan::cached(&dir, &game, &t, None, &mut skipped)?;
+        let files = scan::scan_files(&game, &t, None, &mut skipped)?.0;
         let snap = Snapshot::from_files(&game, &t, files, skipped)?;
         let state = State {
             game,
@@ -107,9 +110,14 @@ impl Workspace {
 
     fn save_base(&mut self, snap: &Snapshot) -> Result<()> {
         self.state.base = format!("base-{}.json", snap.id);
-        let json = serde_json::to_string_pretty(snap).expect("snapshot serializes");
-        write_atomic(&self.dir.join(&self.state.base), json.as_bytes())?;
+        self.write_base(snap)?;
         self.save()
+    }
+
+    /// Rewrites the current base file, e.g. with hashes it did not have (its id stays).
+    fn write_base(&self, snap: &Snapshot) -> Result<()> {
+        let json = serde_json::to_string_pretty(snap).expect("snapshot serializes");
+        write_atomic(&self.dir.join(&self.state.base), json.as_bytes())
     }
 
     pub fn base(&self) -> Result<Snapshot> {

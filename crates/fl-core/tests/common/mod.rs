@@ -36,6 +36,7 @@ pub fn base_with_fl26_map_teams() -> Snapshot {
     let hash = FileHash {
         b3: fl_core::hash::b3_bytes(&bytes),
         size: bytes.len() as u64,
+        mtime: None,
     };
     b.files.insert(MAP_TEAMS.into(), hash);
     b.docs.insert(MAP_TEAMS.into(), DocText::decode(&bytes));
@@ -92,6 +93,7 @@ pub fn apply(current: &TreeManifest, p: &Plan) -> TreeManifest {
                 let h = FileHash {
                     b3: b3.clone(),
                     size: *size,
+                    mtime: None,
                 };
                 out.insert(path.clone(), h);
             }

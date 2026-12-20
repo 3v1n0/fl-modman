@@ -20,15 +20,19 @@ struct Check {
     cur: TreeManifest,
     plan: Plan,
     drift: Vec<String>,
+    /// `base` gained hashes of files the plan touches; realize saves it.
+    hashed: bool,
 }
 
 impl Workspace {
     /// Plans `list` against the disk; drift is every expected path, and every path the plan
     /// touches, whose content differs from the last complete generation. Only the paths fl-modman
-    /// knows (base, last generation, every mod's puts, the documents) are read: no folder walk.
+    /// knows (base, last generation, every mod's puts, the documents) are stat'ed: no folder walk.
+    /// An unhashed base file is unchanged while its size and mtime are, and is hashed (once,
+    /// through `hashes.json`) when the plan touches it.
     fn check(&self, list: &[String]) -> Result<Check> {
         crate::lap("start");
-        let base = self.base()?;
+        let mut base = self.base()?;
         crate::lap("base");
         let pkgs = self.packages()?;
         crate::lap("packages");
@@ -40,9 +44,9 @@ impl Workspace {
         let puts = pkgs.values().flat_map(|p| p.puts.keys());
         let docs = [&self.t.sider_ini, &self.t.map_teams];
         let known = expected.keys().chain(puts).chain(docs);
-        let known = known.map(String::as_str).collect();
-        let (game, mut skipped) = (&self.state.game, Vec::new());
-        let cur = scan::cached(&self.dir, game, &self.t, Some(&known), &mut skipped)?;
+        let known: BTreeSet<&str> = known.map(String::as_str).collect();
+        let (game, cache) = (&self.state.game, scan::load_cache(&self.dir));
+        let (mut cur, mut fresh) = scan::scan_paths(game, known, &cache, &scan::lazy(&expected))?;
         crate::lap("scan");
         let mut plan = plan(&self.t, &base, &pkgs, &desired, &cur);
         crate::lap("plan");
@@ -60,6 +64,19 @@ impl Workspace {
             .filter(|p| !t.drift_ignored(p) && b3(&cur, p) != b3(&expected, p));
         let drift = drift.map(String::from).collect();
         crate::lap("drift");
+        // Base files the plan replaces or removes are hashed now: originals/ keeps that content.
+        let unread = plan.ops.iter().map(Op::path);
+        let unread = unread.filter(|p| cur.get(*p).is_some_and(|h| !h.known()));
+        let (read, f) = scan::scan_paths(game, unread, &cache, &TreeManifest::new())?;
+        fresh.extend(f);
+        for (p, h) in &read {
+            cur.insert(p.clone(), h.clone());
+            if let Some(b) = base.files.get_mut(p) {
+                b.b3 = h.b3.clone();
+            }
+        }
+        scan::save_cache(&self.dir, &cache, &fresh)?;
+        crate::lap("hash");
         Ok(Check {
             base,
             pkgs,
@@ -67,6 +84,7 @@ impl Workspace {
             cur,
             plan,
             drift,
+            hashed: !read.is_empty(),
         })
     }
 
@@ -95,7 +113,7 @@ impl Workspace {
         );
         let files = c.desired.manifest().into_iter();
         let files = files
-            .filter(|(p, h)| c.base.files.get(p) != Some(h))
+            .filter(|(p, h)| c.base.files.get(p).is_none_or(|b| b.b3 != h.b3))
             .collect();
         let g = Generation {
             status: Status::InProgress,
@@ -133,6 +151,9 @@ impl Workspace {
             return Err(input(format!(
                 "{s} is missing or changed (no copy kept): run `fl-modman check` (mods) or `accept-drift`"
             )));
+        }
+        if c.hashed {
+            self.write_base(&c.base)?;
         }
         if let Some((n, g)) = &g {
             write_toml(&self.gen_path(*n), g)?;

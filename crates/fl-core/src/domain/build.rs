@@ -218,6 +218,7 @@ fn render(path: &str, enc: Encoding, text: &str, changes: Vec<DocChange>) -> Res
         hash: FileHash {
             b3: hash::b3_bytes(&bytes),
             size: bytes.len() as u64,
+            mtime: None,
         },
         bytes,
         changes,
