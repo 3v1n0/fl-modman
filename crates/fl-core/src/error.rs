@@ -8,7 +8,7 @@ pub enum Error {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("{path}: invalid TOML: {source}")]
+    #[error("{path}: invalid TOML: {source}{}", newer_hint(source))]
     Toml {
         path: PathBuf,
         source: toml::de::Error,
@@ -67,4 +67,13 @@ pub fn input(msg: impl Into<String>) -> Error {
 pub(crate) fn io(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> Error {
     let path = path.into();
     move |source| Error::Io { path, source }
+}
+
+/// `mod.toml` refuses unknown fields; one usually means a manifest for a newer release.
+fn newer_hint(e: &toml::de::Error) -> &'static str {
+    if e.message().starts_with("unknown field") {
+        "\nthis file may be written for a newer fl-modman; update fl-modman"
+    } else {
+        ""
+    }
 }

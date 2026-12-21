@@ -433,6 +433,16 @@ fn a_given_manifest_replaces_the_generated_one_and_is_checked() {
     // The error names the package's top folders, so a hand-written manifest can be fixed.
     assert!(err.contains("the package holds: Closs V5/"), "{err}");
     assert!(ws.state.mods.is_empty() && !ws.dir.join("mods/closs-v5").exists());
+    // A field this build does not know (a manifest for a newer fl-modman) says to update.
+    fs::write(src.join("newer.toml"), format!("requires = \"x\"\n{toml}")).unwrap();
+    let err = import(&mut ws, &closs, with(&src.join("newer.toml")));
+    let err = err.err().unwrap().to_string();
+    assert!(err.contains("unknown field `requires`"), "{err}");
+    assert!(
+        err.contains("written for a newer fl-modman; update fl-modman"),
+        "{err}"
+    );
+    assert!(ws.state.mods.is_empty());
     let opt = Options {
         team: Some("108"),
         ..with(&good)

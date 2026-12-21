@@ -1,7 +1,8 @@
 # mod.toml
 
 A mod is a folder `mods/<id>/`: the folder name is the id, `mod.toml` describes the mod, and every other file is
-payload. Unknown keys are an error. Schema for slice 1 (grilling Q7, Q13):
+payload. Unknown keys are an error; the message adds that the file may be written for a newer
+fl-modman. Schema for slice 1 (grilling Q7, Q13):
 
 ```toml
 name = "Camp Nou 2026"        # optional, display name (defaults to the id)
