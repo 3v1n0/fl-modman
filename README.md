@@ -180,6 +180,8 @@ Re-import them to manage them.
 > sources you trust. fl-modman copies files; it does not scan or sandbox them.
 
 - fl-modman refuses to apply while the game is running.
+- A workspace made by an older version is upgraded when opened, after a copy of its control files
+  in `<workspace>/backup-format<N>/`; one made by a newer version is refused untouched.
 - A game file a mod replaces is saved first, in `<workspace>/originals/`, so undo can restore it.
   This covers only files that were in the base snapshot taken at `init`. A file is read and its
   hash recorded the first time a mod replaces it; until then a change in size or date counts as

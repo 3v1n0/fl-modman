@@ -9,8 +9,8 @@ engine behind the future GUI and a dev/test tool, not a polished user interface.
 
 | Path | Contents |
 |---|---|
-| `state.toml` | `game`, `prefix`, `base` (snapshot file), `mods` (ordered list), `disabled` (set). |
-| `base-<id>.json` | Base snapshot (schema 2): path → size + mtime, plus a BLAKE3 once the file was hashed; `sider.ini`/`map_teams.txt` text (and hash), exe SHA-256. Taken as-is at init without reading other file contents (58,601 files took 462 s when init hashed them all); hand-installed mods are frozen into it (Q8). A plan hashes the base files it replaces or removes, and apply saves those hashes into the same file (the id stays). `accept-drift` writes a new one. Size and mtime come from the directory entry (`read_dir` at init, `FindFirstFileW` for a single path on Windows, `lstat` on Linux), so init and plans read the same value and on Windows no file is opened (Defender scans each open). Schema 1 (every file hashed, no mtime) is still read as is. |
+| `state.toml` | `format` (see [Formats and migrations](#formats-and-migrations)), `game`, `prefix`, `base` (snapshot file), `mods` (ordered list), `disabled` (set). |
+| `base-<id>.json` | Base snapshot (schema 2): path → size + mtime, plus a BLAKE3 once the file was hashed; `sider.ini`/`map_teams.txt` text (and hash), exe SHA-256. Taken as-is at init without reading other file contents (58,601 files took 462 s when init hashed them all); hand-installed mods are frozen into it (Q8). A plan hashes the base files it replaces or removes, and apply saves those hashes into the same file (the id stays). `accept-drift` writes a new one. Size and mtime come from the directory entry (`read_dir` at init, `FindFirstFileW` for a single path on Windows, `lstat` on Linux), so init and plans read the same value and on Windows no file is opened (Defender scans each open). Schema 1 (every file hashed, no mtime, format 1) is turned into schema 2 when the workspace is opened. |
 | `mods/<id>/` | Payload + `mod.toml` (`docs/mod-toml.md`). The id is the folder name. Immutable once imported. |
 | `mods/<id>/index.json` | Payload index: path → BLAKE3 + size, written at import (Q20a). Plan, conflicts and the GUI read it and never rehash payloads; a mod without one gets it built once on first load. |
 | `originals/<path>` | A base file, kept once just before a mod first replaces or hides it. Undo copies it back. |
@@ -151,6 +151,38 @@ command exits non-zero if anything was kept. A symlink (`mods/<id>`, `staging`) 
 not wiped, and an orphan folder is neither listed nor deleted (a note says so), while anything in it changed in
 the last 10 minutes (`QUIET`: an import may be running).
 
+## Formats and migrations
+
+`format` in `state.toml` is one number for every file fl-modman writes in the workspace (`state.toml`, `base-*.json`,
+`history/`, `mods/<id>/mod.toml` and `index.json`, `hashes.json`). A new version never breaks a workspace made by a
+published one.
+
+| Format | Written by | Differences |
+|---|---|---|
+| 1 | v0.3.0 | Base snapshot schema 1: every file hashed, no mtime. `init` writes `hashes.json`. |
+| 2 | v0.4.x and later | Base snapshot schema 2: size and mtime, a hash once a plan touched the file. Optional `hidden` in history, `hide` in `mod.toml`; `index.json` entries must have a hash. |
+
+v0.3.0 and v0.4.x did not write `format`: a `state.toml` without it gets the schema of its base snapshot (1 or 2).
+
+- Opening a workspace (`Workspace::open`: every command and the GUI) runs `workspace/migrate.rs`: the ordered steps
+  from the workspace's format to the current one, then writes `format`. Code outside `migrate` reads only the current
+  format.
+- Before the first write the control files above (never mod payloads or `originals/`) are copied to
+  `<workspace>/backup-format<N>/` (`-2`, `-3`, … if one exists; a backup is never overwritten), so a migration can
+  be undone by hand. If a step fails, the control files are put back from it and the error says so. Steps are
+  idempotent: a crash before `format` is written runs them again.
+- Format 1 → 2 only renumbers each base snapshot to schema 2: the full hashes of a schema-1 base stay as known
+  hashes, nothing is rehashed.
+- A workspace whose `format` is newer than the app is refused before anything is written: "this workspace was
+  written by a newer fl-modman (format N); update fl-modman". The GUI shows the same error.
+
+Rules for a change to any of these files:
+
+- Additive where possible: a new field is optional with a default. Never rename, remove or repurpose a field.
+- Any other change bumps `FORMAT` in `workspace/migrate.rs` and adds a step there, plus a frozen fixture in
+  `crates/fl-core/tests/data/workspace-<version>/` made by the released binary (see its README) and opened by
+  `tests/migrate.rs`.
+
 ## Code
 
 Hexagonal, in `crates/fl-core/src` (grilling Q20b). The CLI (`fl-cli`) and the GUI (`fl-gui`) are thin adapters over
@@ -163,7 +195,7 @@ it. The public API stays flat (`fl_core::{build, plan, manifest, import, setting
 | `codec/` | `sider_ini map_teams settings_dat graphics` | Byte-exact codecs (`render(parse(x)) == x`; binary files write only documented bytes). |
 | `ports.rs` | | `Host`: the game-running check and archive extraction, the two things a Windows build would replace. |
 | `adapters/` | `linux fs detect` | The Linux `Host` (`/proc`, in-process zip/7z/rar), the filesystem edge (atomic writes, hardlink-or-copy, walk, hashing: plain functions, `std::fs` is already portable), game discovery. |
-| `workspace/` | `mod apply scan index import settings usage` | State, history and generations; apply/recover/restore/rollback/accept-drift with the drift check; cached scans and the base snapshot; `index.json` and package loading; import; `settings.dat` + `GRAPHICS000000` files; disk usage. |
+| `workspace/` | `mod migrate apply scan index import settings usage` | State, history and generations; format migrations; apply/recover/restore/rollback/accept-drift with the drift check; cached scans and the base snapshot; `index.json` and package loading; import; `settings.dat` + `GRAPHICS000000` files; disk usage. |
 
 **Add a mod kind:** write `kinds/<kind>.rs` with a unit struct implementing `ModKind` (`detect` returns 0 or a
 confidence: download 50, lua 40, stadium 30, livecpk 20, loose 10; `contribute` usually calls `folder`), add
@@ -178,7 +210,8 @@ conflicts, T5/T7 property tests (seeded xorshift), import of each type (wrappers
 disable all → rollback byte-identical round trip, crash recovery, drift refuse/restore/accept, a base file no mod touches changing without blocking apply or rollback, hardlink vs copy, the
 running-game check, a synthetic 612-byte `settings.dat` and 19-byte `GRAPHICS000000` (the spec's preset rows byte for byte), discovery on a synthetic home, the payload index (plan unchanged by a same-size payload edit that `check` reports,
 lazy index migration), the lazy base (init reads no file contents, touched base files hashed and kept, size/mtime
-drift, a schema-1 base fixture still applying and rolling back, `check` vs `check --full`), and one CLI end-to-end
+drift, `check` vs `check --full`), workspaces frozen from the v0.3.0 and v0.4.1 binaries migrated and then applying,
+rolling back and disabling all byte for byte (a failed migration changes nothing; a newer format is refused), and one CLI end-to-end
 run. `cargo test --release -p fl-core --test bench -- --ignored --nocapture` times plan on a synthetic 16,000-file /
 1 GiB mod (`FL_BENCH_FILES`, `FL_BENCH_KIB`) and init on a 20,000-file game (`FL_BENCH_GAME_FILES`; 60 ms on Linux).
 

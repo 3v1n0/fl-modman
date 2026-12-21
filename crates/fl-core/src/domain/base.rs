@@ -9,10 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::codec::DocText;
 use crate::hash;
 
-/// Schema 2 base files may hold no hash (`b3` empty) but their mtime; schema 1 hashed every
-/// file. Both are read.
+/// Schema 2 base files may hold no hash (`b3` empty) but their mtime. Schema 1 (every file
+/// hashed) is turned into schema 2 by `workspace::migrate`.
 pub const SCHEMA: u32 = 2;
-pub const SCHEMAS: [u32; 2] = [1, SCHEMA];
 
 /// A file's BLAKE3 and size. In a base snapshot `b3` is empty until the file is first hashed
 /// (init records size and mtime only); such a file is unchanged while its size and mtime are.

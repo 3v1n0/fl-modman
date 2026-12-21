@@ -136,36 +136,6 @@ fn a_base_file_whose_size_or_mtime_moved_is_drift() {
 }
 
 #[test]
-fn a_schema_1_workspace_still_applies_and_rolls_back() {
-    let (game, mut ws) = lab("lazy-schema1");
-    // A fully hashed base snapshot written by the schema-1 engine for the fixture game.
-    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/base-schema1.json");
-    fs::remove_file(ws.dir.join(&ws.state.base)).unwrap();
-    fs::copy(&old, ws.dir.join("base-21b2ffccbad55221.json")).unwrap();
-    ws.state.base = "base-21b2ffccbad55221.json".into();
-    ws.save().unwrap();
-    let base = ws.base().unwrap();
-    assert_eq!(base.schema, 1);
-    assert!(base.files.values().all(|f| f.known() && f.mtime.is_none()));
-
-    import_mods(&mut ws, "lazy-schema1");
-    let day0 = tree(&game);
-    assert_eq!(apply(&mut ws).unwrap(), Some(1));
-    let gen1 = tree(&game);
-    ws.state.disabled = ws.state.mods.iter().cloned().collect();
-    assert_eq!(apply(&mut ws).unwrap(), Some(2));
-    assert_eq!(tree(&game), day0);
-    ws.rollback(1, true).unwrap();
-    assert_eq!(tree(&game), gen1);
-    assert_eq!(apply(&mut ws).unwrap(), Some(4), "nothing drifted");
-    assert_eq!(ws.check_game(false).unwrap().1, Vec::<String>::new());
-    assert_eq!(ws.check_game(true).unwrap().1, Vec::<String>::new());
-    let after = ws.base().unwrap();
-    assert_eq!((after.schema, &after.files), (1, &base.files));
-    assert_eq!(ws.state.base, "base-21b2ffccbad55221.json");
-}
-
-#[test]
 fn check_hashes_placed_files_and_check_full_hashes_everything() {
     let (game, mut ws) = lab("lazy-check");
     import_mods(&mut ws, "lazy-check");

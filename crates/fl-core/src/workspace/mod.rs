@@ -8,6 +8,7 @@
 mod apply;
 pub mod import;
 pub mod index;
+pub mod migrate;
 mod scan;
 pub mod settings;
 pub mod usage;
@@ -26,6 +27,9 @@ use crate::target::Target;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct State {
+    /// The workspace format ([`migrate::FORMAT`]); absent before format 2 recorded it.
+    #[serde(default)]
+    pub format: u32,
     pub game: PathBuf,
     pub prefix: Option<PathBuf>,
     /// Base snapshot file, relative to the workspace.
@@ -103,6 +107,7 @@ impl Workspace {
         let files = scan::scan_files(&game, &t, None, &mut skipped)?.0;
         let snap = Snapshot::from_files(&game, &t, files, skipped)?;
         let state = State {
+            format: migrate::FORMAT,
             game,
             prefix,
             ..Default::default()
@@ -112,7 +117,9 @@ impl Workspace {
         Ok(ws)
     }
 
+    /// Opens the workspace, first migrating it to the current format (refused if newer).
     pub fn open(dir: &Path) -> Result<Self> {
+        migrate::run(dir)?;
         let state = read_toml(&dir.join("state.toml"))?;
         Ok(Workspace {
             dir: dir.into(),

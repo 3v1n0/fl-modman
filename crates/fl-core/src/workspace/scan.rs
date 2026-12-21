@@ -10,9 +10,7 @@ use super::Workspace;
 use crate::adapters::fs::{
     b3_file, file_stat, mtime_ns, read_json, sha256_file, walk_files, write_atomic,
 };
-use crate::base::{
-    FileHash, SCHEMA, SCHEMAS, Snapshot, TreeManifest, manifest_id, parse_version_file,
-};
+use crate::base::{FileHash, SCHEMA, Snapshot, TreeManifest, manifest_id, parse_version_file};
 use crate::codec::DocText;
 use crate::error::{Error, Result, input, io};
 use crate::hash;
@@ -242,7 +240,7 @@ impl Snapshot {
             path: path.into(),
             source,
         })?;
-        if !SCHEMAS.contains(&snap.schema) {
+        if snap.schema != SCHEMA {
             return Err(input(format!(
                 "{}: unsupported snapshot schema {}",
                 path.display(),
