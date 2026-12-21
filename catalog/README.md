@@ -1,6 +1,6 @@
 # Catalog
 
-`mod.toml` files for public mods. Links and manifests only, never mod files: download each mod from its author's
+`mod.toml` files for public mods. Links to the author's page and manifests only: never mod files or direct download links. Download each mod from its author's
 page.
 
 Each folder has a `mod.toml` and a `SOURCE.md` (author, link, archive name, what goes where, and the import command
