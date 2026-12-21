@@ -42,6 +42,7 @@ impl Workspace {
         }
         crate::lap("packages");
         let desired = build(&self.t, &base, &pkgs, list)?;
+        self.refuse_unkept_hides(&base, &pkgs, &desired.mods)?;
         crate::lap("build");
         let last = self.last()?.unwrap_or_default();
         let expected = last.expected(&base.files);
@@ -108,6 +109,27 @@ impl Workspace {
             drift,
             hashed: !read.is_empty(),
         })
+    }
+
+    /// Refuses a hide (by one of `mods`) of a file the game has but the base lacks: there is no
+    /// original to keep for undo. A hide of a path the game lacks too is a no-op.
+    pub(super) fn refuse_unkept_hides(
+        &self,
+        base: &Snapshot,
+        pkgs: &BTreeMap<String, Package>,
+        mods: &[String],
+    ) -> Result<()> {
+        let hides = mods
+            .iter()
+            .flat_map(|m| pkgs[m].hides.iter().map(move |p| (m, p)));
+        let mut hides = hides.filter(|(_, p)| !base.files.contains_key(*p));
+        match hides.find(|(_, p)| fs::symlink_metadata(self.state.game.join(p)).is_ok()) {
+            Some((m, p)) => Err(input(format!(
+                "{m}: hide {p}: the file is in the game but not in the base snapshot, so no \
+                 original could be kept (remove it by hand, or `accept-drift` after init)"
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// Plans `list`; with `write`, records it as an in-progress generation, applies it file by

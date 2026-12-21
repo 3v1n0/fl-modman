@@ -179,6 +179,9 @@ fn run(cli: Cli) -> Result<()> {
             println!("imported {id} ({kind:?}, root {root}): {n} file(s), enabled last");
             m.files.iter().take(10).for_each(|f| println!("  + {f}"));
             m.hidden.iter().for_each(|f| println!("  - hide {f}"));
+            m.absent
+                .iter()
+                .for_each(|f| println!("  - hide {f}: already absent"));
             m.map_teams
                 .iter()
                 .for_each(|r| println!("  map_teams: {r}"));

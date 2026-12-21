@@ -112,14 +112,11 @@ pub fn build(
         }
     }
 
-    for m in &mods {
-        if let Some(p) = m.hides.iter().find(|p| !base.files.contains_key(*p)) {
-            return Err(Error::Input(format!(
-                "{}: hide {p}: not a file of the base snapshot (only stock game files can be hidden)",
-                m.id
-            )));
-        }
-    }
+    // A hide of a path the base lacks keeps nothing and removes nothing: a no-op (the workspace
+    // refuses it when the game has the file).
+    let absent = mods.iter().flat_map(|m| &m.hides);
+    let absent: BTreeSet<&String> = absent.filter(|p| !base.files.contains_key(*p)).collect();
+    warnings.extend(absent.iter().map(|p| format!("hide {p}: already absent")));
     let mut conflicts = Conflicts::new();
     let (files, hidden) = files(t, base, &mods, &mut conflicts);
     warnings.extend(hidden.iter().map(|(p, m)| format!("hide {p}  {m}")));
@@ -215,7 +212,7 @@ fn files(
             hidden.remove(p);
             out.insert(p.clone(), f);
         }
-        for p in &m.hides {
+        for p in m.hides.iter().filter(|p| base.files.contains_key(*p)) {
             // Two hides agree; a hide over another mod's put (or the reverse) is a conflict.
             if let Some(prev) = owner.insert(p, i)
                 && out.contains_key(p)

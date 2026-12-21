@@ -104,7 +104,7 @@ fn a_hidden_file_put_back_by_hand_is_drift_and_a_check_mismatch() {
 }
 
 #[test]
-fn hiding_a_document_a_non_base_file_or_a_dotdot_path_is_refused() {
+fn hiding_a_document_or_a_dotdot_path_is_refused() {
     let (_, mut ws) = lab_dt18("hide-refuse");
     for (i, (hide, why)) in [
         ("@sider/sider.ini", "managed document"),
@@ -112,7 +112,6 @@ fn hiding_a_document_a_non_base_file_or_a_dotdot_path_is_refused() {
             "@game/SiderAddons/content/stadiums/map_teams.txt",
             "managed document",
         ),
-        ("@data/dt99_all.cpk", "not a file of the base"),
         ("@game/../outside.cpk", ".."),
         ("@nope/x.cpk", "unknown root"),
         ("/etc/passwd", "@<root>"),
@@ -131,6 +130,57 @@ fn hiding_a_document_a_non_base_file_or_a_dotdot_path_is_refused() {
         assert!(err.contains(why), "{hide}: {err}");
     }
     assert!(ws.state.mods.is_empty(), "nothing was added");
+}
+
+/// The fixture game without `Data/dt18_all.cpk` (deleted by hand before init), with a workspace.
+fn lab_without_dt18(name: &str) -> (PathBuf, Workspace) {
+    let root = fresh(name);
+    let game = root.join("game");
+    copy_dir(&fixtures().join("fl27-game"), &game);
+    let ws = Workspace::init(&root.join("fl-modman"), &game, None).unwrap();
+    (game, ws)
+}
+
+#[test]
+fn hiding_a_file_deleted_before_init_is_a_no_op() {
+    let (game, mut ws) = lab_without_dt18("hide-absent");
+    let day0 = tree(&game);
+    let m = import_with(&mut ws, "hide-absent-src", IGNITE).unwrap();
+    assert!(m.hidden.is_empty(), "nothing of the base is hidden");
+    assert_eq!(m.absent, [DT18]);
+    let text = ws.apply(&ws.enabled(), "apply", false, true).unwrap().0;
+    let text = text.render_text();
+    let line = format!("hide {DT18}: already absent");
+    assert_eq!(text.matches(&line).count(), 1, "said once: {text}");
+    assert_eq!(apply(&mut ws).unwrap(), Some(1));
+    assert!(!game.join(DT18).exists());
+    assert_eq!(tree(&game)[DT13], b"mod dt13");
+    let (_, bad, info) = ws.check_game(false).unwrap();
+    assert_eq!((bad, info), (vec![], vec![]));
+    ws.state.disabled = ws.state.mods.iter().cloned().collect();
+    assert_eq!(apply(&mut ws).unwrap(), Some(2));
+    assert_eq!(tree(&game), day0, "disabling restores nothing");
+}
+
+#[test]
+fn hiding_a_file_in_the_game_but_not_in_the_base_is_refused() {
+    let (game, mut ws) = lab_without_dt18("hide-not-base");
+    write_files(&game, &[(DT18, "added after init")]);
+    let err = import_with(&mut ws, "hide-not-base-src", IGNITE)
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not in the base"), "{err}");
+    assert!(ws.state.mods.is_empty(), "nothing was added");
+
+    // Absent at import, back before apply: apply refuses and writes nothing.
+    fs::remove_file(game.join(DT18)).unwrap();
+    import_with(&mut ws, "hide-not-base-src2", IGNITE).unwrap();
+    write_files(&game, &[(DT18, "added after import")]);
+    let before = tree(&game);
+    let err = apply(&mut ws).unwrap_err().to_string();
+    assert!(err.contains("not in the base"), "{err}");
+    assert_eq!(tree(&game), before);
 }
 
 fn hider(group: &str, id: &str, path: &str) -> Package {

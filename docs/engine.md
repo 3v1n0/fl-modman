@@ -60,9 +60,11 @@ the payload (every `put.from` matches a file). The mod is built in `staging/` an
 `mod.toml` loads; it is enabled at the bottom of the list.
 
 **Hide.** A mod that asks the user to remove a stock file ("remove dt18_all.cpk in Data Folder") says so in its
-`mod.toml`: `hide = ["@data/dt18_all.cpk"]` (any `@root/path`). Only a file of the base snapshot can be hidden: a
-managed document or user file, a folder, a path with `..` or not under a root, a file the mod also puts and a file no
-base has are refused (at import, or by apply if the base changed). Apply keeps the file in `originals/` (hashed
+`mod.toml`: `hide = ["@data/dt18_all.cpk"]` (any `@root/path`). A managed document or user file, a folder, a path
+with `..` or not under a root and a file the mod also puts are refused. A path the base snapshot does not have (the
+user deleted the file by hand before `init`) is a no-op while the game lacks it too: import prints `- hide <path>:
+already absent` and the plan `? hide <path>: already absent`, nothing is kept and disabling the mod restores nothing.
+If the game has that file, import and apply refuse the hide, as no original could be kept. Apply keeps the file in `originals/` (hashed
 first, like a replaced file) and removes it; disabling the mod, rolling back to a generation without it and disable
 all put it back byte for byte. A hide is an overlap like a put: a put and a hide of one path conflict and the lower
 mod wins (the file is placed, or hidden), reported like any conflict; two mods hiding one file agree. The plan lists

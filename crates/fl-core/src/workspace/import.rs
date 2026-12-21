@@ -42,6 +42,8 @@ pub struct Imported {
     pub files: Vec<String>,
     /// Base files the mod hides.
     pub hidden: Vec<String>,
+    /// Paths the mod hides that neither the base nor the game has (a no-op).
+    pub absent: Vec<String>,
     /// The `map_teams` rows the mod adds (a stadium's team and slot).
     pub map_teams: Vec<String>,
     /// Conflicts with the enabled mods; the new mod is the lowest, so it wins.
@@ -337,7 +339,9 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         fold_case(&mut pkgs, &base.files);
     }
     let list: Vec<String> = ws.enabled().into_iter().chain([id.clone()]).collect();
-    let conflicts = build(&ws.t, base, &pkgs, &list)?.conflicts.into_iter();
+    let desired = build(&ws.t, base, &pkgs, &list)?;
+    ws.refuse_unkept_hides(base, &pkgs, &desired.mods)?;
+    let conflicts = desired.conflicts.into_iter();
     let conflicts = conflicts
         .filter(|c| c.winner == id || c.loser == id)
         .collect();
@@ -348,13 +352,18 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let root: Vec<String> = dirs.iter().map(|d| rel(&top, d)).collect();
     let (files, root) = (pkgs[&id].puts.keys().cloned().collect(), root.join(" + "));
     let map_teams = pkgs[&id].manifest.map_teams.clone();
-    let hidden = pkgs[&id].hides.iter().cloned().collect();
+    let (hidden, absent) = pkgs[&id]
+        .hides
+        .iter()
+        .cloned()
+        .partition(|p| base.files.contains_key(p));
     Ok(Imported {
         id,
         root,
         kind,
         files,
         hidden,
+        absent,
         map_teams,
         conflicts,
     })
