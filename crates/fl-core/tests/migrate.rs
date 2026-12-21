@@ -82,7 +82,12 @@ fn migrates_and_keeps_working(fixture: &str, from: u32) {
     let mut ws = Workspace::open(&dir).unwrap();
     assert_eq!(ws.state.format, FORMAT);
     let backup = dir.join(format!("backup-format{from}"));
-    assert_eq!(tree(&backup), before, "the backup holds every control file");
+    if from < FORMAT {
+        assert_eq!(tree(&backup), before, "the backup holds every control file");
+    } else {
+        // Already current (v0.4.x only lacks `format`): nothing to migrate, so no backup.
+        assert!(!backup.exists(), "no backup when nothing is migrated");
+    }
     // Known hashes are kept, nothing is rehashed or dropped; the base is in the current schema.
     let base = ws.base().unwrap();
     assert_eq!(base.schema, fl_core::base::SCHEMA);

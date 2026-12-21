@@ -41,7 +41,13 @@ pub(super) fn run(dir: &Path) -> Result<()> {
             "this workspace was written by a newer fl-modman (format {from}); update fl-modman"
         )));
     }
-    if stored.is_some() && from == FORMAT {
+    if from == FORMAT {
+        // Already current; only a missing `format` (v0.4.x drops it) is written back, no backup.
+        if stored.is_none() {
+            let mut state: State = read_toml(&state_path)?;
+            state.format = FORMAT;
+            write_toml(&state_path, &state)?;
+        }
         return Ok(());
     }
     let backup = backup(dir, from)?;
