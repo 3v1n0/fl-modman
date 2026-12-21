@@ -179,3 +179,24 @@ fn check_hashes_placed_files_and_check_full_hashes_everything() {
         ]
     );
 }
+
+#[test]
+fn an_mtime_exactly_one_hour_off_is_not_drift() {
+    // FAT keeps local time: at a DST change Windows reports every mtime 1 h off (until restart).
+    let (game, mut ws) = lab("lazy-dst");
+    import_mods(&mut ws, "lazy-dst");
+    for p in [game.join(CPK), game.join("FL_2027.exe")] {
+        set_mtime(&p, mtime(&p) + Duration::from_secs(3600));
+    }
+    assert!(apply(&mut ws).is_ok(), "an hour off, same size: unchanged");
+    let cpk = game.join(CPK);
+    assert!(fs::metadata(&cpk).is_ok());
+
+    // Anything else off is still drift (the exe's record: the plan does not replace it).
+    let exe = game.join("FL_2027.exe");
+    set_mtime(&exe, mtime(&exe) + Duration::from_secs(3601));
+    match apply(&mut ws) {
+        Err(Error::Drift(paths)) => assert_eq!(paths, ["FL_2027.exe"]),
+        other => panic!("{other:?}"),
+    }
+}

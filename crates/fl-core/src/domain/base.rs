@@ -41,9 +41,12 @@ impl FileHash {
 }
 
 /// Mtimes in ns compared at NTFS's 100 ns: a workspace written on a finer filesystem (ext4 keeps
-/// ns) and read on a coarser one must not see every file as changed.
+/// ns) and read on a coarser one must not see every file as changed. An mtime exactly one hour
+/// off is the same too: FAT keeps local time, and Windows reports it an hour off across a DST
+/// change (as `robocopy /DST`).
 pub fn same_mtime(a: u64, b: u64) -> bool {
-    a / 100 == b / 100
+    const HOUR: u64 = 36_000_000_000; // in 100 ns
+    matches!((a / 100).abs_diff(b / 100), 0 | HOUR)
 }
 
 /// Path (relative, `/`-separated) → content hash. User paths are never included.

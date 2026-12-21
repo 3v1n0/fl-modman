@@ -92,7 +92,8 @@ the base), every path the plan would write, replace or remove, and the exe (its 
 no mod placed and the plan leaves alone (a cache, log or add-on file the game rewrites while it runs) is not drift and
 is not put back: apply, rollback, restore and recover leave it as it is, so a match never blocks apply nor costs the
 history. `check` lists it as information. A base file without a hash matches while its size and mtime equal the snapshot's
-(not read); a change to either is drift, as there is no content to compare. A file with a known hash is compared by
+(not read; mtimes at 100 ns, and an mtime exactly one hour off counts as equal: FAT keeps local time, so
+Windows reports it an hour off across a DST change); a change to either is drift, as there is no content to compare. A file with a known hash is compared by
 hash through `hashes.json` (a new mtime over the same content is not drift). A base file the plan replaces or removes
 is hashed before apply writes anything, so `originals/` keeps content with a known hash, and one changed since the base
 (a game update) is drift before anything is written. Recover also puts back the files an interrupted generation
