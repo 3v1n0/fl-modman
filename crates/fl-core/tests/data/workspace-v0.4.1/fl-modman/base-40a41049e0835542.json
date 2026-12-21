@@ -1,0 +1,90 @@
+{
+  "schema": 2,
+  "id": "40a41049e0835542",
+  "target": "fl27",
+  "exe_sha256": "75a51f74af56fb26bb1f35cf12ff0a862ddafa8b9251438cc7510a538f8f4685",
+  "version": "27.1.0",
+  "files": {
+    "Data/dt41_eng_all.cpk": {
+      "size": 20,
+      "mtime": 1793638992414756725
+    },
+    "FL_2027.exe": {
+      "size": 24,
+      "mtime": 1793638992414535281
+    },
+    "SiderAddons/content/stadiums/common/Camp Nou/stadium.fpk": {
+      "size": 20,
+      "mtime": 1793638992414756725
+    },
+    "SiderAddons/content/stadiums/map_teams.txt": {
+      "b3": "64c4f71b42c90e6a8de50f2c0954472dad0b5cc42f0039e0c1ac9a57be0d11bc",
+      "size": 514,
+      "mtime": 1794170942431351754
+    },
+    "SiderAddons/livecpk/Next Gen Graphics/common/render/thumbnail.dds": {
+      "size": 4,
+      "mtime": 1793638992414756725
+    },
+    "SiderAddons/livecpk/root/common/etc/base.bin": {
+      "size": 9,
+      "mtime": 1793638992414756725
+    },
+    "SiderAddons/modules/camera.ini": {
+      "size": 18,
+      "mtime": 1793638992414756725
+    },
+    "SiderAddons/modules/camera.lua": {
+      "size": 15,
+      "mtime": 1793638992414756725
+    },
+    "SiderAddons/modules/common/stadiums.lua": {
+      "size": 24,
+      "mtime": 1793638992414756725
+    },
+    "SiderAddons/modules/lib/CommonLib.lua": {
+      "size": 18,
+      "mtime": 1793638992414756725
+    },
+    "SiderAddons/modules/lib/nesalib.lua": {
+      "size": 16,
+      "mtime": 1793638992414756725
+    },
+    "SiderAddons/modules/nets.lua": {
+      "b3": "516d7d0a14dff0842e41b292fa9be4d6b723cc4bbefe62647010cec144103a39",
+      "size": 13,
+      "mtime": 1793638992414756725
+    },
+    "SiderAddons/sider.dll": {
+      "size": 21,
+      "mtime": 1793638992414535281
+    },
+    "SiderAddons/sider.exe": {
+      "size": 15,
+      "mtime": 1793638992414535281
+    },
+    "SiderAddons/sider.ini": {
+      "b3": "f9966b9516c7073751c66f4a8f10157cd0e2ebd26b096ea904ece589ef0f0257",
+      "size": 1005,
+      "mtime": 1794170919524700870
+    },
+    "download/01_smkdb_fa1.cpk": {
+      "size": 11,
+      "mtime": 1793638992414756725
+    },
+    "version.ini": {
+      "size": 8,
+      "mtime": 1793638992414535281
+    }
+  },
+  "docs": {
+    "SiderAddons/content/stadiums/map_teams.txt": {
+      "encoding": "utf8",
+      "text": "# Synthetic stadiums team map (test fixture)\r\n\r\n\r\n\t#Addons Stadiums:\r\n\r\n\r\n\r\n\t#Pre-installed Stadiums\r\n\r\n\t103,\t004,\tAnfield, Anfield\t\t\t# Liverpool\r\n\t109,\t021,\tSantiago Bernabeu, Santiago Bernabeu\t\t# Real Madrid\r\n\r\n\r\n# ----------------------------------------\r\n# game stadiums (do not change)\r\n12,\t006,\tStadio Olimpico, common\\Stadio Olimpico\t\t\t# Italy NT\r\n122,\t006,\tStadio Olimpico, common\\Stadio Olimpico\t\t\t# Lazio\r\n116,\t070,\tJohan Cruijff Arena, common\\Johan Cruijff Arena\t\t# Ajax\r\n\r\n# end of teams stadiums map\r\n"
+    },
+    "SiderAddons/sider.ini": {
+      "encoding": "utf8",
+      "text": "\r\n[sider]\r\n\tdebug = 0\r\n\tlivecpk.enabled = 1\r\n\tmatch-stats.enabled = 1\r\n\texe.name = \"\\FL_2027.exe\"\r\n\tcpk.root = \".\\livecpk\\root\"\r\n        cpk.root = \".\\livecpk\\Next Gen Graphics\"\r\n\tcpk.root = \".\\livecpk\\Ultimate_ATM\"\r\n\tcpk.root = \".\\livecpk\\ultra_hdgraphic\"\r\n\r\n\r\n\tlua.enabled = 1\r\n\tlua.module = \"lib\\CommonLib.lua\"\r\n\tlua.module = \"lib\\nesalib.lua\"\r\n\tlua.module = \"common\\stadiums.lua\"\r\n\tlua.module = \"common\\module01.lua\"\r\n\tlua.module = \"common\\module02.lua\"\r\n\tlua.module = \"common\\module03.lua\"\r\n\tlua.module = \"common\\module04.lua\"\r\n\tlua.module = \"common\\module05.lua\"\r\n\tlua.module = \"common\\module06.lua\"\r\n\tlua.module = \"common\\module07.lua\"\r\n\tlua.module = \"common\\module08.lua\"\r\n\tlua.module = \"common\\module09.lua\"\r\n\tlua.module = \"commentary.lua\"\r\n\tlua.module = \"env.lua\"\r\n\tlua.module = \"camera.lua\"\r\n\tlua.module = \"matchset.lua\"\r\n\tlua.module = \"nets.lua\"\r\n\tlua.module = \"movieintro.lua\"\r\n\r\n\r\n\toverlay.enabled = 1\r\n\toverlay.location = \"bottom\"\r\n\tvkey.reload-1 = 0x10\r\n\r\n\r\n        match-stats.enabled = 1"
+    }
+  }
+}

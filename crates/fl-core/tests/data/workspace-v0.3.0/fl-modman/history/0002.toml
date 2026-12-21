@@ -1,0 +1,48 @@
+status = "complete"
+note = "apply"
+base = "base-21b2ffccbad55221.json"
+mods = ["camera-epl", "machete-cursor"]
+
+[files."SiderAddons/livecpk/Machete Cursors/common/render/symbol/cursor/cursor_01.dds"]
+b3 = "33e4165e2564fe61319d294272ef29e370cba1d01bf55aebd0650a4d336b712c"
+size = 9
+
+[files."SiderAddons/livecpk/Machete Cursors/common/render/symbol/cursor/cursor_02.dds"]
+b3 = "69028d068f103cda7de2d048fcb3babe0164c3f35c135b48cbca0abebaf4f6e6"
+size = 9
+
+[files."SiderAddons/modules/BroadCastCam.ini"]
+b3 = "86fb490be6582d2671a7e2eb5ea2e7850fb0babaee36351d82ad681e7f98dbe2"
+size = 24
+
+[files."SiderAddons/modules/BroadCastCam.lua"]
+b3 = "95b9cf4455a03c884de91eef9b167ff3b45cc1fced0d5d4eeae472e2e4a88509"
+size = 21
+
+[files."SiderAddons/modules/FanViewCam.ini"]
+b3 = "7153e6e2645a0db49c519ac987d479aae581259ff8de23aaad9d83d088ebad97"
+size = 22
+
+[files."SiderAddons/modules/FanViewCam.lua"]
+b3 = "afda9a4680fa487171637252e3932eb2237a661baedd95295e853bb636bae73e"
+size = 19
+
+[files."SiderAddons/modules/PenaltyCam.ini"]
+b3 = "43ec9f9ec40f9145632d00e4f34c3ae467180c84cbee359449aec5186bb86fc9"
+size = 22
+
+[files."SiderAddons/modules/PenaltyCam.lua"]
+b3 = "9a88afb9235c9b5b33eb2a1dfc79cad750ad42589886315753b7c41ba954273d"
+size = 19
+
+[files."SiderAddons/modules/StadiumCam.ini"]
+b3 = "0bb51a4b255f6ab33f9352bb549beaaa412f5dcf519fbc1b0c8e1f354a987ead"
+size = 22
+
+[files."SiderAddons/modules/StadiumCam.lua"]
+b3 = "34349c3e0fbd67d2de3088bc4e244f29c6d1490891c7374a96dc524984eb52f6"
+size = 19
+
+[files."SiderAddons/sider.ini"]
+b3 = "9dd47cc3123b6104ef9a4535c9b31ee059cbaa14ffc76bf4182fdb9dee6f3f83"
+size = 1176

@@ -1,0 +1,6 @@
+name = "Nets"
+lua_module = ["nets.lua"]
+
+[[put]]
+from = "modules/"
+to = "@modules/"
