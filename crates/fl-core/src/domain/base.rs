@@ -33,8 +33,17 @@ impl FileHash {
 
     /// Whether a file of `size` and `mtime` still is this unhashed record.
     pub fn same_stat(&self, size: u64, mtime: u64) -> bool {
-        !self.known() && self.size == size && self.mtime == Some(mtime) && mtime != 0
+        !self.known()
+            && self.size == size
+            && self.mtime.is_some_and(|t| same_mtime(t, mtime))
+            && mtime != 0
     }
+}
+
+/// Mtimes in ns compared at NTFS's 100 ns: a workspace written on a finer filesystem (ext4 keeps
+/// ns) and read on a coarser one must not see every file as changed.
+pub fn same_mtime(a: u64, b: u64) -> bool {
+    a / 100 == b / 100
 }
 
 /// Path (relative, `/`-separated) → content hash. User paths are never included.
@@ -76,6 +85,25 @@ pub fn parse_version_file(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mtimes_match_at_100_ns() {
+        // ext4 keeps ns; NTFS keeps 100 ns: the same instant read back on NTFS.
+        assert!(same_mtime(
+            1_793_638_992_414_535_281,
+            1_793_638_992_414_535_200
+        ));
+        assert!(!same_mtime(
+            1_793_638_992_414_535_281,
+            1_793_638_992_414_535_100
+        ));
+        let f = FileHash {
+            b3: String::new(),
+            size: 24,
+            mtime: Some(1_793_638_992_414_535_281),
+        };
+        assert!(f.same_stat(24, 1_793_638_992_414_535_200));
+    }
 
     #[test]
     fn version_file_forms() {

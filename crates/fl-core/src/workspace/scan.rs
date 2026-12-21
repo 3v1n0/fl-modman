@@ -10,7 +10,9 @@ use super::Workspace;
 use crate::adapters::fs::{
     b3_file, file_stat, mtime_ns, read_json, sha256_file, walk_files, write_atomic,
 };
-use crate::base::{FileHash, SCHEMA, Snapshot, TreeManifest, manifest_id, parse_version_file};
+use crate::base::{
+    FileHash, SCHEMA, Snapshot, TreeManifest, manifest_id, parse_version_file, same_mtime,
+};
 use crate::codec::DocText;
 use crate::error::{Error, Result, input, io};
 use crate::hash;
@@ -29,7 +31,7 @@ fn hash_cached(
     fresh: &mut HashCache,
 ) -> Result<FileHash> {
     let b3 = match cache.get(rel) {
-        Some((s, t, h)) if (*s, *t) == (size, mtime) && mtime != 0 => h.clone(),
+        Some((s, t, h)) if *s == size && same_mtime(*t, mtime) && mtime != 0 => h.clone(),
         _ => b3_file(path)?.0,
     };
     fresh.insert(rel.into(), (size, mtime, b3.clone()));
