@@ -10,6 +10,7 @@ pub mod codec;
 mod domain;
 pub mod error;
 pub mod kinds;
+pub mod logs;
 pub mod ports;
 pub mod workspace;
 
