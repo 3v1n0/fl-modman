@@ -37,7 +37,7 @@ archive and its readme or download page. `docs/mod-toml.md` is the schema; this 
 | copy `content`, `livecpk`, `modules` to the Sider folder | folder puts → `@sider/content/`, `@livecpk/`, `@modules/` + their lines |
 | stadium to `content\stadium-server` + map_teams line | put → `@stadiums/<F>/` + that row (FL27 reads `content/stadiums`) |
 | replace / "delete A, rename B to A" in `download` | put `B` → `@download/A` (the original is kept for undo) |
-| "remove / delete `A` in Data folder" (a stock file) | `hide = ["@data/A"]` (kept for undo; refused if no base has `A`) |
+| "remove / delete `A` in Data folder" (a stock file) | `hide = ["@data/A"]` (kept for undo; a no-op if `A` is already gone; never the exe or version file) |
 | copy dll / preset ini next to the exe | put → `@game/` |
 | "at the very top", "if not already done", CommonLib / nesalib first | nothing: new roots go first, values dedupe, FL27 loads both libs first |
 | needs StadiumServer / BannerServer / Sider ≥ v | skip servers FL27 ships (`common\stadiums.lua` 1.60); report the requirement |

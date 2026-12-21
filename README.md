@@ -63,7 +63,7 @@ one, and the picker opens there on the next start. Mods with odd layouts take a 
 Some mods ask you to remove a stock game file ("remove dt18_all.cpk in Data Folder"). Don't move
 it by hand: a line `hide = ["@data/dt18_all.cpk"]` in the mod's `mod.toml` takes it out of the game
 while the mod is on, keeps it for undo and puts it back when you switch the mod off. Only files
-the game came with can be hidden.
+the game came with can be hidden; if you already removed it, the hide does nothing.
 
 ## Every apply can be undone
 
