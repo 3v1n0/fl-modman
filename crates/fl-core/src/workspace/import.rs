@@ -14,7 +14,7 @@ use crate::base::Snapshot;
 use crate::build::{Conflict, build};
 use crate::error::{Error, Result, input, io};
 use crate::kinds::{self, JUNK, Kind, Listing, Root};
-use crate::manifest::{FILE_NAME, Manifest, Package, fold_case};
+use crate::manifest::{FILE_NAME, INDEX, Manifest, Package, fold_case};
 use crate::paths::{self, ext};
 use crate::target::Target;
 
@@ -334,7 +334,12 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     fs::write(out.join(FILE_NAME), toml).map_err(io(&out))?;
     write_index(&out)?;
     let mut pkgs = ws.packages()?;
-    pkgs.insert(id.clone(), Package::load(&out, &ws.t)?);
+    let pkg = Package::load(&out, &ws.t).map_err(|e| match opt.manifest {
+        // A given manifest's `from` paths follow the staged layout: name it.
+        Some(_) => input(format!("{e}; the package holds: {}", top_entries(&out))),
+        None => e,
+    })?;
+    pkgs.insert(id.clone(), pkg);
     if ws.t.case_insensitive {
         fold_case(&mut pkgs, &base.files);
     }
@@ -367,4 +372,20 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         map_teams,
         conflicts,
     })
+}
+
+/// The top folders and files of a staged package (without its `mod.toml`), for an error.
+fn top_entries(out: &Path) -> String {
+    let mut names: Vec<String> = fs::read_dir(out)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name() != FILE_NAME && e.file_name() != INDEX)
+        .map(|e| {
+            let slash = if e.path().is_dir() { "/" } else { "" };
+            format!("{}{slash}", e.file_name().to_string_lossy())
+        })
+        .collect();
+    names.sort();
+    names.join(", ")
 }

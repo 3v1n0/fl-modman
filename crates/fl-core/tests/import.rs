@@ -430,6 +430,8 @@ fn a_given_manifest_replaces_the_generated_one_and_is_checked() {
     let err = import(&mut ws, &closs, with(&src.join("bad.toml")));
     let err = err.err().unwrap().to_string();
     assert!(err.contains("matches no file in the package"), "{err}");
+    // The error names the package's top folders, so a hand-written manifest can be fixed.
+    assert!(err.contains("the package holds: Closs V5/"), "{err}");
     assert!(ws.state.mods.is_empty() && !ws.dir.join("mods/closs-v5").exists());
     let opt = Options {
         team: Some("108"),

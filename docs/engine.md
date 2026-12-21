@@ -56,7 +56,7 @@ roots that do not overlap as one mod (e.g. `eFutsal/livecpk/efutsal` + `eFutsal/
 own kind and the `mod.toml` holds the union of their `put`, `cpk_root`, `lua_module` and `map_teams`, the shape of the
 catalog's multi-part mods (`catalog/referee-kit-server-2526/mod.toml`); two roots putting the same path are refused. `--team` on anything but a generated
 stadium manifest is an error. `--manifest` copies the given `mod.toml` instead of generating one; it must load against
-the payload (every `put.from` matches a file). The mod is built in `staging/` and moved to `mods/` only once its
+the payload as staged (every `put.from` matches a file; a folder of loose files is staged under `game/`), and when a `from` matches nothing the error lists the staged top folders. The mod is built in `staging/` and moved to `mods/` only once its
 `mod.toml` loads; it is enabled at the bottom of the list.
 
 **Hide.** A mod that asks the user to remove a stock file ("remove dt18_all.cpk in Data Folder") says so in its

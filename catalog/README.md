@@ -24,6 +24,7 @@ FL27 column:
 | [Spotify Camp Nou 2026](spotify-camp-nou-2026) | stadium | verified | [pesmodding](https://www.pesmodding.com/2026/10/pes-2021-spotify-camp-nou-2026.html) |
 | [Machete Immersive indicators](machete-immersive-indicators) | livecpk | verified | no public page |
 | [Mariano Closs V5 (English slot)](mariano-closs-v5-eng) | livecpk | verified | no public page |
+| [PS9 Ignite Soccer V15 Ultra F1](ps9-ignite-soccer) | exe + cpk + livecpk + Lua modules | verified | [evoweb](https://evoweb.uk/threads/%F0%9F%91%91-ps9-ignite-soccer-v15-ultra-basefile-fx21-sim33-fl_2026-2027-cpy-steam.107318/) |
 | [Machete Immersive camera angles](machete-immersive-camera) | Lua module | claimed | no public page |
 | [Boots & Gloves Pack October 2026](boot-root-october-2026) | livecpk | claimed | [pesmodding](https://www.pesmodding.com/2026/10/pes-2021-boots-gloves-pack-boot-root.html) |
 | [Christian Pulisic face](christian-pulisic-face) | livecpk (faces) | claimed | [pesmodding](https://www.pesmodding.com/2026/10/pes-2021-christian-pulisic-face-ac.html) |

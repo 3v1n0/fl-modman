@@ -1,0 +1,33 @@
+name = "PS9 Ignite Soccer"
+version = "V15 Ultra F1 + FX21 exe (FL2027 1.2) + LiveCPK Special V1"
+cpk_root = ['.\livecpk\FL26_GAMEPLAY']
+lua_module = ["AI_Tweaks.lua", "referee_strictness.lua"]
+hide = ["@data/dt18_all.cpk"]
+
+[[put]]
+from = "game/FL_2027.exe"
+to = "@game/FL_2027.exe"
+
+[[put]]
+from = "game/dt13_all.cpk"
+to = "@data/dt13_all.cpk"
+
+[[put]]
+from = "game/livecpk/FL26_GAMEPLAY/"
+to = "@livecpk/FL26_GAMEPLAY/"
+
+[[put]]
+from = "game/modules/AI_Tweaks.lua"
+to = "@modules/AI_Tweaks.lua"
+
+[[put]]
+from = "game/modules/AI_Tweaks.ini"
+to = "@modules/AI_Tweaks.ini"
+
+[[put]]
+from = "game/modules/referee_strictness.lua"
+to = "@modules/referee_strictness.lua"
+
+[[put]]
+from = "game/modules/referee_strictness.ini"
+to = "@modules/referee_strictness.ini"
