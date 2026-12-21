@@ -11,6 +11,7 @@ exe = "<sha256 hex>"          # optional guard: on any other FL_2027.exe the mod
 cpk_root = ['.\livecpk\Camp Nou']           # sider.ini cpk.root lines; must start with .\
 lua_module = ["Camp.lua"]                   # sider.ini lua.module lines
 map_teams = ["108, 002, Camp Nou, Camp Nou # Barcelona"]   # map_teams.txt rows, one per team id
+hide = ["@data/dt18_all.cpk"]               # stock game files the mod removes (kept for undo); before any [[put]]
 
 [[put]]                       # copy a file, or a folder when `from` ends in /
 from = "Camp Nou/"            # relative to the mod folder
@@ -40,3 +41,6 @@ Roots (`targets/fl27.toml`): `@game`, `@sider`, `@livecpk`, `@modules`, `@stadiu
 - A `map_teams` row replaces every other row of its team, base rows included (Sider would pick one at random). A base
   row equal to it (same slot, name and folder) stays in place.
 - A put may not target `sider.ini`, `map_teams.txt` or a user path (logs, caches, `ReShade.ini`, …).
+- `hide` removes stock game files (files of the base snapshot) while the mod is on: the original is kept in
+  `originals/` and comes back when the mod is switched off. It may not name a managed document, a folder, a file the
+  game did not have at init, or a path the same mod puts. A put and a hide of one path conflict like two puts.

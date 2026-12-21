@@ -77,7 +77,11 @@ pub fn plan_summary(plan: &Plan) -> String {
         s += &format!("    {c}\n");
     }
     for w in &plan.warnings {
-        s += &format!("Warning: {w}\n");
+        // A hide travels as a warning (`hide <path>  <mod>`); show it as what it is.
+        match w.strip_prefix("hide ") {
+            Some(h) => s += &format!("Hide {h}\n"),
+            None => s += &format!("Warning: {w}\n"),
+        }
     }
     s
 }
@@ -1044,13 +1048,13 @@ mod tests {
                 },
             ],
             conflicts: vec![conflict("b", "a", 2)],
-            warnings: vec!["w".into()],
+            warnings: vec!["w".into(), "hide Data/dt18_all.cpk  ignite".into()],
         };
         assert_eq!(
             plan_summary(&plan),
             "Place 3 file(s), 3.0 KiB\n    2 from b\n    1 from game (restored)\nRemove 1 file(s)\n\
              Update 1 document(s): sider.ini\n1 conflict(s), the lower mod wins\n    \
-             b overrides 2 file(s) of a\nWarning: w\n"
+             b overrides 2 file(s) of a\nWarning: w\nHide Data/dt18_all.cpk  ignite\n"
         );
     }
 }
