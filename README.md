@@ -23,6 +23,7 @@ applies it, and can undo any apply. Made to be driven with a gamepad, from Steam
 [Install](#install) ·
 [Controls](#controls) ·
 [CLI](#cli) ·
+[FAQ](#faq) ·
 [For AI agents](#for-ai-agents) ·
 [Safety](#safety)
 
@@ -171,6 +172,58 @@ All commands: `fl-modman --help` and [docs/engine.md](docs/engine.md).
 
 Mods you installed by hand before `init` stay in place, but fl-modman does not manage them.
 Re-import them to manage them.
+
+## FAQ
+
+<details>
+<summary><b>I already have mods installed. What happens to them?</b></summary>
+
+They stay as they are. `init` records the game as it is, hand-installed mods included, and the GUI
+shows them under **Already in the game**. They sit below every mod fl-modman installs, and they
+cannot be switched off or moved, because fl-modman does not know which files belong to which mod.
+To manage one, import its archive again.
+</details>
+
+<details>
+<summary><b>Does it download mods?</b></summary>
+
+No. You download each mod from its author's page and import the archive (zip, 7z, rar) or folder.
+The [catalog](catalog/) has install instructions (`mod.toml`) for some popular mods and links to
+their authors' pages, never direct downloads.
+</details>
+
+<details>
+<summary><b>Can it break my game?</b></summary>
+
+Every apply can be undone from **History**, and a game file a mod replaces is saved first. fl-modman
+refuses to apply while the game is running, and shows the plan before it writes anything. It does
+not check what a mod does: `.lua` and `.dll` files run in the game (see [Safety](#safety)).
+</details>
+
+<details>
+<summary><b>The game updated, or I changed a file by hand. Now what?</b></summary>
+
+fl-modman notices it (drift) and asks before touching anything: keep the changed files as the new
+base (`fl-modman accept-drift`, or **Accept as new base** in the GUI) or put back what fl-modman
+placed (`fl-modman restore`).
+</details>
+
+<details>
+<summary><b>Does it work on the Steam Deck?</b></summary>
+
+It should, since it runs the same way as on the ROG Ally with Bazzite, but it has not been tested on
+a Deck yet. Reports are welcome.
+</details>
+
+<details>
+<summary><b>A mod needs <code>sider.ini</code> lines. Do I have to write them?</b></summary>
+
+fl-modman adds the `cpk.root` and `lua.module` lines it can work out from the archive. When a mod
+needs more, a `mod.toml` describes it: take one from the [catalog](catalog/), or let an AI agent
+write one with [the manifest skill](skills/fl-modman-manifest/SKILL.md), then
+`fl-modman import <archive> --manifest mod.toml`. A pull request with a working `mod.toml` helps
+the next person.
+</details>
 
 ## Safety
 
