@@ -28,8 +28,8 @@ one; otherwise it shows **Pick game**.
 | A | Enter | activate |
 | B | Escape / Backspace | back, cancel, dismiss the banner, up one folder |
 | — | Space | toggle the focused mod (A does it on My mods) |
-| X | F | My mods: show all, only the switched-on or only the switched-off mods |
-| LT / RT | [ / ] | a page of rows up or down |
+| X | F | My mods: show all, only the switched-on or only the switched-off mods; Logs viewer: only error lines / all lines |
+| LT / RT | [ / ] | a page of rows up or down (Logs viewer: scroll a page) |
 | L3 | G | next background photograph (kept for the next start) |
 | Y | M | move mode: Up/Down carry the mod, A/B/Y drop it |
 | Start | S | on My mods: apply (the confirm lists what goes off, on and moved); elsewhere: jump between a long list and its action column (Right from a list row and Left from a button also jump, unless the row uses Left/Right itself, e.g. a stepper) |
@@ -96,6 +96,15 @@ installed (base)" card opens with A, one row per item).
    game folder) show as ⚠ lines; if measuring failed the tab says so (open it again to retry). **Free X** (only when
    something is reclaimable) lists what goes in a confirm that opens on Cancel; Delete runs `remove_disabled` on
    exactly that list (`Act::Free`), reports what was freed and anything kept, and measures again.
+7. **Logs** (after Storage): the game's logs now (`sider.log`, `ReShade.log`, `*.log` in the game root and in
+   `SiderAddons` two folders down, `*.txt` in folders named `*log*`; size and age) and the saved sessions, newest
+   first. A snapshot (`fl_core::logs::snapshot`) copies the logs into `<workspace>/logs/<UTC time>/` when they
+   changed (size or mtime), keeping the newest 20, when the app opens a workspace and when this tab opens: Sider
+   rewrites `sider.log` at every game start, so a crash's log survives only if fl-modman was opened before the
+   game started again (the tab says so in one line). The game folder is only read. A on a row opens the viewer:
+   the file's last 400 lines in monospace with its path, opened at the end; Up/Down scroll, LT/RT a page, X shows
+   only lines with error, fail, exception, crash, traceback or warn (case-insensitive), B back to the list. On a
+   narrow screen (1280x800 at the default scale) the tab titles shrink to fit the six tabs.
 
 ## Code
 
@@ -109,4 +118,4 @@ installed (base)" card opens with A, one row per item).
 | `theme.rs` | fonts, backdrop photograph, score bug, pad glyphs, background choice |
 | `formation.rs` | My mods board: unapplied changes, token fit, short names |
 | `widgets.rs` | numeric picker, folder browser |
-| `pick.rs`, `mods.rs`, `add.rs`, `history.rs`, `settings.rs`, `storage.rs` | the six screens |
+| `pick.rs`, `mods.rs`, `add.rs`, `history.rs`, `settings.rs`, `storage.rs`, `logs.rs` | the seven screens |

@@ -9,6 +9,7 @@ mod app;
 mod formation;
 mod history;
 mod input;
+mod logs;
 mod mods;
 mod nav;
 mod pick;

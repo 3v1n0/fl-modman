@@ -84,9 +84,14 @@ pub fn done(msg: String) -> Result<Then> {
 
 fn opened(ws: Workspace) -> Result<Then> {
     let cache = Arc::new(Cache::load(&ws)?);
+    // Before the game can start again and rewrite its logs (the last crash's sider.log).
+    let saved = fl_core::logs::snapshot(&ws.state.game, &ws.dir);
     Ok(Box::new(move |app: &mut App| {
         (app.ws, app.cache) = (Some(ws), Some(cache));
         app.goto(Tab::Mods);
+        if let Err(e) = saved {
+            app.error(crate::logs::snapshot_error(e));
+        }
     }))
 }
 
@@ -130,14 +135,16 @@ pub enum Tab {
     History,
     Settings,
     Storage,
+    Logs,
 }
 
-const TABS: [(Tab, &str); 5] = [
+const TABS: [(Tab, &str); 6] = [
     (Tab::Mods, "My mods"),
     (Tab::Add, "Add mod"),
     (Tab::History, "History"),
     (Tab::Settings, "Game settings"),
     (Tab::Storage, "Storage"),
+    (Tab::Logs, "Logs"),
 ];
 
 /// What a confirmed dialog does.
@@ -191,6 +198,7 @@ pub struct App {
     pub history: history::History,
     pub settings: settings::Settings,
     pub storage: storage::Storage,
+    pub logs: crate::logs::Logs,
     backdrop: crate::theme::Backdrop,
     /// The background photograph (index into [`crate::theme::BACKGROUNDS`]).
     pub bg: usize,
@@ -280,8 +288,10 @@ impl App {
         self.nav.reset();
         self.load_tab();
         // Measured on open only: `load_tab` also runs after every job.
-        if tab == Tab::Storage {
-            storage::load(self);
+        match tab {
+            Tab::Storage => storage::load(self),
+            Tab::Logs => crate::logs::load(self),
+            _ => {}
         }
     }
 
@@ -289,7 +299,7 @@ impl App {
         match self.tab {
             Tab::History => history::load(self),
             Tab::Settings => settings::load(self),
-            Tab::Mods | Tab::Add | Tab::Storage => {}
+            Tab::Mods | Tab::Add | Tab::Storage | Tab::Logs => {}
         }
     }
 
@@ -406,9 +416,16 @@ impl App {
                             ui.painter().rect_filled(r, h / 2.0, ui::ACCENT);
                         }
                         let color = if current { ui::ACCENT_INK } else { ui::TEXT };
-                        let g = ui
+                        let mut g = ui
                             .painter()
                             .layout_no_wrap(title.into(), display(19.0), color);
+                        // Six tabs on a narrow screen (1280x800 at 1.6): shrink, never overlap.
+                        if g.size().x > w - 12.0 {
+                            let size = (19.0 * (w - 12.0) / g.size().x).max(12.0);
+                            g = ui
+                                .painter()
+                                .layout_no_wrap(title.into(), display(size), color);
+                        }
                         ui.painter().galley(r.center() - g.size() / 2.0, g, color);
                         if resp.clicked() {
                             to = Some(t);
@@ -516,6 +533,11 @@ impl App {
             (_, Tab::History) => vec![(A, "Go back"), (B, "Quit")],
             (_, Tab::Settings) => vec![("[A]/◀▶", "Change"), (B, "Quit")],
             (_, Tab::Storage) => vec![(A, "Select"), (B, "Quit")],
+            (_, Tab::Logs) if self.logs.viewing() => {
+                let x = ["Errors only", "All lines"][usize::from(self.logs.errors_only())];
+                vec![(ud, "Scroll"), ("[X]", x), (B, "Back")]
+            }
+            (_, Tab::Logs) => vec![(A, "Open"), (B, "Quit")],
         };
         if self.banner.is_some() {
             h.retain(|k| k.0 != B);
@@ -564,6 +586,7 @@ impl App {
             (_, Tab::History) => history::show(self, ui),
             (_, Tab::Settings) => settings::show(self, ui),
             (_, Tab::Storage) => storage::show(self, ui),
+            (_, Tab::Logs) => crate::logs::show(self, ui),
         }
         // B that no screen used: ask before quitting (handhelds have no window close button).
         if self.nav.take(Action::Back) {
@@ -683,6 +706,9 @@ mod tests {
         assert_eq!(hints(&app), format!("[A]/◀▶ Change    [B] Quit{tabs}"));
         app.tab = Tab::Storage;
         assert_eq!(hints(&app), format!("[A] Select    [B] Quit{tabs}"));
+        app.tab = Tab::Logs;
+        assert_eq!(hints(&app), "[A] Open    [B] Quit");
+        app.tab = Tab::Storage;
         app.mods.moving = false;
         app.nav.begin(Vec::new());
         app.nav.column();
