@@ -133,6 +133,13 @@ pub fn plan(
     }
 }
 
+/// A hide as build words it, `hide <path>  <mod>`: (path, mod).
+// shortcut: hides travel in `warnings` because fl-gui builds `Plan`/`Op` literals; give
+// `Op::Del` a `by` field when the GUI is next changed.
+fn hide(warning: &str) -> Option<(&str, &str)> {
+    warning.strip_prefix("hide ")?.split_once("  ")
+}
+
 pub fn human_size(n: u64) -> String {
     const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
     if n < 1024 {
@@ -160,13 +167,22 @@ impl Plan {
             self.version.as_deref().unwrap_or("unknown"),
         );
         let _ = writeln!(s, "mods, the lower wins: {}", self.mods.join(", "));
+        // A hidden path's deletion is shown by its hide line.
+        let hidden: BTreeSet<&str> = self
+            .warnings
+            .iter()
+            .filter_map(|w| hide(w))
+            .map(|h| h.0)
+            .collect();
         let mut groups: BTreeMap<(&str, Replaces), (usize, u64, &str)> = BTreeMap::new();
         let (mut n_put, mut n_del, mut n_doc, mut bytes) = (0, 0, 0, 0);
         for op in &self.ops {
             match op {
                 Op::Del { path, size } => {
                     n_del += 1;
-                    let _ = writeln!(s, "  - del   {path}   {}", human_size(*size));
+                    if !hidden.contains(path.as_str()) {
+                        let _ = writeln!(s, "  - del   {path}   {}", human_size(*size));
+                    }
                 }
                 Op::Put {
                     path,
@@ -212,7 +228,8 @@ impl Plan {
             let _ = writeln!(s, "  ! {c} (e.g. {})", c.items[0]);
         }
         for w in &self.warnings {
-            let _ = writeln!(s, "  ? {w}");
+            let mark = if hide(w).is_some() { "-" } else { "?" };
+            let _ = writeln!(s, "  {mark} {w}");
         }
         let (size, n_conf) = (human_size(bytes), self.conflicts.len());
         let _ = writeln!(

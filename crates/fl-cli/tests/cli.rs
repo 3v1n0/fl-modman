@@ -285,3 +285,46 @@ fn import_with_a_catalog_manifest_and_a_misplaced_team() {
         "{out}"
     );
 }
+
+#[test]
+fn import_a_manifest_that_hides_a_stock_file_and_apply_it() {
+    let root = fresh("cli-hide");
+    let game = root.join("Games/FL27");
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fl27-game"),
+        &game,
+    );
+    fs::write(game.join("Data/dt18_all.cpk"), "stock dt18").unwrap();
+    let src = root.join("src/Ignite");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("dt13_all.cpk"), "mod dt13").unwrap();
+    let manifest = root.join("mod.toml");
+    let toml = "hide = [\"@game/Data/dt18_all.cpk\"]\n\n[[put]]\n\
+                from = \"game/dt13_all.cpk\"\nto = \"@data/\"\n";
+    fs::write(&manifest, toml).unwrap();
+    let (g, s, m) = (
+        game.to_str().unwrap(),
+        src.to_str().unwrap(),
+        manifest.to_str().unwrap(),
+    );
+    let ws = root.join("Games/fl-modman");
+    let ws = ws.to_str().unwrap();
+    assert!(fl(&root, &["init", g]).0);
+
+    let import = ["-w", ws, "import", s, "--type", "loose", "--manifest", m];
+    let (ok, out) = fl(&root, &import);
+    assert!(ok && out.contains("  - hide Data/dt18_all.cpk"), "{out}");
+    let (ok, out) = fl(&root, &["-w", ws, "apply"]);
+    assert!(
+        ok && out.contains("  - hide Data/dt18_all.cpk  ignite"),
+        "{out}"
+    );
+    let (ok, out) = fl(&root, &["-w", ws, "apply", "--yes"]);
+    assert!(ok && !game.join("Data/dt18_all.cpk").exists(), "{out}");
+    let (ok, out) = fl(&root, &["-w", ws, "check"]);
+    assert!(ok && out.contains("0 mismatch"), "{out}");
+    assert!(fl(&root, &["-w", ws, "disable", "ignite"]).0);
+    let (ok, out) = fl(&root, &["-w", ws, "apply", "--yes"]);
+    let back = fs::read(game.join("Data/dt18_all.cpk")).unwrap();
+    assert!(ok && back == b"stock dt18", "{out}");
+}

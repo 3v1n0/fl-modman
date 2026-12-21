@@ -60,6 +60,11 @@ one, and the picker opens there on the next start. Mods with odd layouts take a 
 [`mod.toml`](docs/mod-toml.md); [`catalog/`](catalog) has ready-made ones for some public mods
 (links only, no mod files).
 
+Some mods ask you to remove a stock game file ("remove dt18_all.cpk in Data Folder"). Don't move
+it by hand: a line `hide = ["@data/dt18_all.cpk"]` in the mod's `mod.toml` takes it out of the game
+while the mod is on, keeps it for undo and puts it back when you switch the mod off. Only files
+the game came with can be hidden.
+
 ## Every apply can be undone
 
 <img src="media/history.webp" width="100%" alt="History: generations 23, 22 and 21, each with the mods it applied and how long ago, and Go back to this">

@@ -43,17 +43,23 @@ impl Workspace {
         crate::lap("packages");
         let desired = build(&self.t, &base, &pkgs, list)?;
         crate::lap("build");
-        let placed = self.last()?.unwrap_or_default().files;
-        let mut expected = base.files.clone();
-        expected.extend(placed.clone());
-        // An interrupted generation may have written its files too (recover undoes them).
+        let last = self.last()?.unwrap_or_default();
+        let expected = last.expected(&base.files);
+        // An interrupted generation may have written (or hidden) files too (recover undoes them).
         let pending = self.history()?.into_iter().map(|g| g.1);
         let pending = pending.filter(|g| g.status == Status::InProgress);
-        let owned: BTreeSet<String> = pending.flat_map(|g| g.files.into_keys()).collect();
+        let owned = pending.flat_map(|g| g.files.into_keys().chain(g.hidden));
+        let owned: BTreeSet<String> = owned.collect();
         crate::lap("history");
         let puts = pkgs.values().flat_map(|p| p.puts.keys());
         let docs = [&self.t.sider_ini, &self.t.map_teams];
-        let known = expected.keys().chain(puts).chain(docs);
+        // Base keys too: a hidden file is expected absent, but must be seen if it is back.
+        let known = base
+            .files
+            .keys()
+            .chain(expected.keys())
+            .chain(puts)
+            .chain(docs);
         let known: BTreeSet<&str> = known.map(String::as_str).collect();
         let (game, cache) = (&self.state.game, scan::load_cache(&self.dir));
         let (mut cur, mut fresh) = scan::scan_paths(game, known, &cache, &scan::lazy(&expected))?;
@@ -67,12 +73,13 @@ impl Workspace {
         plan.ops.retain(|op| {
             let p = op.path();
             let ignored = t.drift_ignored(p) && cur.contains_key(p);
-            let owned = placed.contains_key(p) || owned.contains(p);
+            let owned = last.owns(p) || owned.contains(p);
             let untouched = !owned && base.files.contains_key(p);
             !((ignored || untouched) && b3(&expected, p) == b3(&want, p))
         });
         let touched = plan.ops.iter().map(Op::path);
-        let paths = placed.keys().map(String::as_str).chain(touched);
+        let placed = last.files.keys().chain(&last.hidden);
+        let paths = placed.map(String::as_str).chain(touched);
         let paths: BTreeSet<&str> = paths.chain([t.exe.as_str()]).collect();
         let drift = paths
             .into_iter()
@@ -135,6 +142,7 @@ impl Workspace {
             note: note.into(),
             base,
             mods,
+            hidden: c.desired.hidden.keys().cloned().collect(),
             files,
         };
         self.realize(&c, Some((n, g)))?;
@@ -142,7 +150,8 @@ impl Workspace {
     }
 
     /// Executes a plan, recorded as generation `g` (in progress, then complete) once every
-    /// source is known to exist. A base file is kept in `originals/` (once) before it is replaced.
+    /// source is known to exist. A base file is kept in `originals/` (once) before it is replaced
+    /// or removed (a hide).
     fn realize(&self, c: &Check, mut g: Option<(u32, Generation)>) -> Result<()> {
         let (game, orig) = (&self.state.game, self.dir.join("originals"));
         let source = |op: &Op| match op {
@@ -300,6 +309,7 @@ impl Workspace {
         self.save_base(&c.base)?;
         let mut g = self.last()?.unwrap_or_default();
         g.files.retain(|p, _| !changed(p));
+        g.hidden.retain(|p| !changed(p));
         (g.note, g.base) = ("accept-drift".into(), self.state.base.clone());
         write_toml(&self.gen_path(self.next()?), &g)?;
         Ok(c.drift)

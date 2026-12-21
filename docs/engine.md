@@ -13,8 +13,8 @@ engine behind the future GUI and a dev/test tool, not a polished user interface.
 | `base-<id>.json` | Base snapshot (schema 2): path → size + mtime, plus a BLAKE3 once the file was hashed; `sider.ini`/`map_teams.txt` text (and hash), exe SHA-256. Taken as-is at init without reading other file contents (58,601 files took 462 s when init hashed them all); hand-installed mods are frozen into it (Q8). A plan hashes the base files it replaces or removes, and apply saves those hashes into the same file (the id stays). `accept-drift` writes a new one. Size and mtime come from the directory entry (`read_dir` at init, `FindFirstFileW` for a single path on Windows, `lstat` on Linux), so init and plans read the same value and on Windows no file is opened (Defender scans each open). Schema 1 (every file hashed, no mtime) is still read as is. |
 | `mods/<id>/` | Payload + `mod.toml` (`docs/mod-toml.md`). The id is the folder name. Immutable once imported. |
 | `mods/<id>/index.json` | Payload index: path → BLAKE3 + size, written at import (Q20a). Plan, conflicts and the GUI read it and never rehash payloads; a mod without one gets it built once on first load. |
-| `originals/<path>` | A base file, kept once just before a mod first replaces it. Undo copies it back. |
-| `history/NNNN.toml` | A generation: `status` (`in-progress`, `complete`, `rolled-back`), `note`, `base`, `mods` (the mods in effect), `files` (paths whose expected content differs from the base). Base + `files` = the full expected tree. |
+| `originals/<path>` | A base file, kept once just before a mod first replaces or hides it. Undo copies it back. |
+| `history/NNNN.toml` | A generation: `status` (`in-progress`, `complete`, `rolled-back`), `note`, `base`, `mods` (the mods in effect), `files` (paths whose expected content differs from the base), `hidden` (base files its mods hide). Base + `files` − `hidden` = the full expected tree. |
 | `hashes.json` | Hash cache: path → size, mtime, BLAKE3 of the known paths a plan hashed. Files are rehashed only when size or mtime change; rewritten only when it changed. Init does not write it. |
 | `staging/` | Import scratch space. Deleted after a successful import. |
 | `settings.dat.bak-<ms>`, `GRAPHICS000000.bak-<ms>` | A copy of each file a `settings set` changes, taken before it writes. |
@@ -59,6 +59,16 @@ stadium manifest is an error. `--manifest` copies the given `mod.toml` instead o
 the payload (every `put.from` matches a file). The mod is built in `staging/` and moved to `mods/` only once its
 `mod.toml` loads; it is enabled at the bottom of the list.
 
+**Hide.** A mod that asks the user to remove a stock file ("remove dt18_all.cpk in Data Folder") says so in its
+`mod.toml`: `hide = ["@data/dt18_all.cpk"]` (any `@root/path`). Only a file of the base snapshot can be hidden: a
+managed document or user file, a folder, a path with `..` or not under a root, a file the mod also puts and a file no
+base has are refused (at import, or by apply if the base changed). Apply keeps the file in `originals/` (hashed
+first, like a replaced file) and removes it; disabling the mod, rolling back to a generation without it and disable
+all put it back byte for byte. A hide is an overlap like a put: a put and a hide of one path conflict and the lower
+mod wins (the file is placed, or hidden), reported like any conflict; two mods hiding one file agree. The plan lists
+`- hide <path>  <mod>` (the GUI confirm text shows it as a warning) and import prints `- hide <path>`. A hidden path
+is a path the operation touches (drift if the file is back), and `check` expects it absent.
+
 **Apply.** Refuses while an `in-progress` generation exists (every command does), while the game runs (a process
 whose name or argv[0] file name is `FL_2027.exe`), and on drift. Then: check every source exists with the size the
 plan expects (a stat, not a hash; a full rehash is `check`), write
@@ -85,7 +95,7 @@ recorded. Plans stat only the paths fl-modman knows (base, last generation, ever
 never walking folders: files added by hand outside them are not seen (and never deleted). `FL_MODMAN_TIMING=1`
 prints the time of each phase to stderr. `drift_ignore` globs (Sider module `.ini` files rewritten at runtime) are never drift and keep their
 runtime content while the wanted content does not change. `accept-drift` takes the drifted files as the new base
-(their stale `originals/` are dropped) and records an `accept-drift` generation; the next apply re-applies the mods. A
+(their stale `originals/` are dropped; a hidden file that is back is taken as the new base file, and the next apply hides it again) and records an `accept-drift` generation; the next apply re-applies the mods. A
 new exe hash disables exe-guarded mods with a warning. `restore` re-applies the last complete generation; it fails
 for changed base files that were never kept (use `accept-drift`).
 
@@ -93,8 +103,8 @@ for changed base files that were never kept (use `accept-drift`).
 last complete generation placed (ignoring `hashes.json`), and compares every other expected game file as drift does (size + mtime; hashed
 through the cache when those moved and a hash is known). `check --full` hashes every expected game file, so it also
 catches a same-size, same-mtime edit of a file with a known hash, and records in the base the hashes it lacked (its
-only write; the base id stays). Both exit non-zero only when a file the last generation placed is missing or
-different, or the exe changed; a base file no mod placed that is missing or changed is listed as information ("changed
+only write; the base id stays). A hidden file is expected absent: present, it is a mismatch. Both exit non-zero only when a file the last generation
+placed is missing or different, a hidden file is present, or the exe changed; a base file no mod placed that is missing or changed is listed as information ("changed
 by the game or by hand, not managed by fl-modman") and exits 0, as apply does not block on it; `drift_ignore` files are
 skipped.
 
@@ -170,7 +180,9 @@ run. `cargo test --release -p fl-core --test bench -- --ignored --nocapture` tim
 ## Removed earlier (grilling Q13)
 
 before/after constraints, capabilities, params/`when`, seeds, `[opaque]`, `[[delete]]`, refusal kinds, multiple
-targets/instances/loadouts, `manifest check`. Slice 2 also dropped the slice-1 `scan`/`plan --json` commands
+targets/instances/loadouts, `manifest check`. `hide` (2026-12) brings back only the part of `[[delete]]` real mods
+need: removing a stock file of the base, kept for undo; a mod still cannot delete folders, other mods' files or
+document lines. Slice 2 also dropped the slice-1 `scan`/`plan --json` commands
 (`apply` without `--yes` prints the plan) and `loadout.toml`.
 
 ## Known issues (found on device 2026-11-02)

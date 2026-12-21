@@ -125,13 +125,14 @@ impl Workspace {
     /// files fl-modman placed are rehashed, the rest is compared by size and mtime (hashed when
     /// those moved and the hash is known). `full` hashes every file and records in the base the
     /// hashes it lacked. Returns the number of files checked, one line per mismatch on a file
-    /// fl-modman placed or the exe, and one line per other changed base file (the game or the
-    /// user changed it; information only, as apply leaves it).
+    /// fl-modman placed or hid or the exe, and one line per other changed base file (the game or
+    /// the user changed it; information only, as apply leaves it). A hidden file is expected
+    /// absent.
     pub fn check_game(&self, full: bool) -> Result<(usize, Vec<String>, Vec<String>)> {
         let mut base = self.base()?;
-        let placed = self.last()?.unwrap_or_default().files;
-        let mut expected = base.files.clone();
-        expected.extend(placed.clone());
+        let last = self.last()?.unwrap_or_default();
+        let placed = &last.files;
+        let mut expected = last.expected(&base.files);
         expected.retain(|p, _| !self.t.drift_ignored(p));
         let mut cache = match full {
             true => HashCache::new(),
@@ -147,7 +148,13 @@ impl Workspace {
         });
         let managed = |p: &str| placed.contains_key(p) || p == self.t.exe;
         let (bad, info): (Vec<_>, Vec<_>) = lines.partition(|(p, _)| managed(p));
-        let bad = bad.into_iter().map(|l| l.1).collect();
+        let mut bad: Vec<String> = bad.into_iter().map(|l| l.1).collect();
+        // A hidden file is expected absent; one that is back is a mismatch.
+        let back = last
+            .hidden
+            .iter()
+            .filter(|p| fs::symlink_metadata(game.join(p)).is_ok());
+        bad.extend(back.map(|p| format!("{p}: hidden by a mod but present")));
         let info = info.into_iter().map(|l| l.1).collect();
         if full {
             let unread = cur

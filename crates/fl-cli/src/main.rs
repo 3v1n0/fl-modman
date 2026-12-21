@@ -178,6 +178,7 @@ fn run(cli: Cli) -> Result<()> {
             let (id, kind, root, n) = (&m.id, m.kind, &m.root, m.files.len());
             println!("imported {id} ({kind:?}, root {root}): {n} file(s), enabled last");
             m.files.iter().take(10).for_each(|f| println!("  + {f}"));
+            m.hidden.iter().for_each(|f| println!("  - hide {f}"));
             m.map_teams
                 .iter()
                 .for_each(|r| println!("  map_teams: {r}"));

@@ -61,6 +61,8 @@ pub struct Desired {
     /// Mods in effect, ascending priority (exe-guarded mods that do not match are dropped).
     pub mods: Vec<String>,
     pub files: BTreeMap<String, Provided>,
+    /// Base files a mod hides (absent from `files`) → the mod that hides them.
+    pub hidden: BTreeMap<String, String>,
     pub docs: BTreeMap<String, RenderedDoc>,
     pub conflicts: Vec<Conflict>,
     pub warnings: Vec<String>,
@@ -110,8 +112,17 @@ pub fn build(
         }
     }
 
+    for m in &mods {
+        if let Some(p) = m.hides.iter().find(|p| !base.files.contains_key(*p)) {
+            return Err(Error::Input(format!(
+                "{}: hide {p}: not a file of the base snapshot (only stock game files can be hidden)",
+                m.id
+            )));
+        }
+    }
     let mut conflicts = Conflicts::new();
-    let files = files(t, base, &mods, &mut conflicts);
+    let (files, hidden) = files(t, base, &mods, &mut conflicts);
+    warnings.extend(hidden.iter().map(|(p, m)| format!("hide {p}  {m}")));
     let mut docs = BTreeMap::new();
     let mut roots = Vec::new();
     if let Some((text, enc)) = doc_source(
@@ -153,6 +164,7 @@ pub fn build(
         base_snapshot: base.id.clone(),
         mods: mods.iter().map(|m| m.id.clone()).collect(),
         files,
+        hidden,
         docs,
         conflicts: conflicts
             .into_iter()
@@ -166,13 +178,14 @@ pub fn build(
     })
 }
 
-/// Each path takes the value of its last provider in the list, else the base.
+/// Each path takes the value of its last provider in the list, else the base; a hide is a
+/// provider of absence. Returns the files and the hidden paths (→ the mod hiding them).
 fn files(
     t: &Target,
     base: &Snapshot,
     mods: &[&Package],
     conflicts: &mut Conflicts,
-) -> BTreeMap<String, Provided> {
+) -> (BTreeMap<String, Provided>, BTreeMap<String, String>) {
     let mut out: BTreeMap<String, Provided> = base
         .files
         .iter()
@@ -187,10 +200,11 @@ fn files(
         })
         .collect();
     let mut owner: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut hidden = BTreeMap::new();
     for (i, m) in mods.iter().enumerate() {
         for (p, pf) in &m.puts {
             if let Some(prev) = owner.insert(p, i)
-                && out[p].hash.b3 != pf.hash.b3
+                && out.get(p).is_none_or(|f| f.hash.b3 != pf.hash.b3)
             {
                 conflicts.entry((i, prev)).or_default().push(p.clone());
             }
@@ -198,10 +212,21 @@ fn files(
                 hash: pf.hash.clone(),
                 by: Some(m.id.clone()),
             };
+            hidden.remove(p);
             out.insert(p.clone(), f);
         }
+        for p in &m.hides {
+            // Two hides agree; a hide over another mod's put (or the reverse) is a conflict.
+            if let Some(prev) = owner.insert(p, i)
+                && out.contains_key(p)
+            {
+                conflicts.entry((i, prev)).or_default().push(p.clone());
+            }
+            out.remove(p);
+            hidden.insert(p.clone(), m.id.clone());
+        }
     }
-    out
+    (out, hidden)
 }
 
 /// The base text of a document, or an empty one if a mod needs it and it does not exist.

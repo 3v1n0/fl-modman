@@ -5,7 +5,7 @@
 //! manifest against the target and resolves every put to concrete tree paths; loading it from
 //! disk is `workspace::index`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,10 @@ pub struct Manifest {
     /// `map_teams.txt` rows (`teamId, slot, name, folder # comment`), at most one per team.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub map_teams: Vec<String>,
+    /// Stock game files (`@root/path`, files of the base snapshot) removed from the game while
+    /// the mod is on; each is kept in `originals/` and comes back when the mod is off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub put: Vec<Put>,
 }
@@ -64,6 +68,8 @@ pub struct Package {
     pub manifest: Manifest,
     /// Tree path → file. Later puts overlay earlier ones.
     pub puts: BTreeMap<String, PutFile>,
+    /// Tree paths the mod hides (build checks they are base files).
+    pub hides: BTreeSet<String>,
 }
 
 impl Package {
@@ -84,6 +90,20 @@ impl Package {
             return Err(format!(
                 "put on {p}: managed document or user file (use cpk_root / lua_module / map_teams)"
             ));
+        }
+        let mut hides = BTreeSet::new();
+        for h in &manifest.hide {
+            let p = target.resolve(h).map_err(|e| e.to_string())?;
+            if h.ends_with('/') || p.is_empty() {
+                return Err(format!("hide {h:?}: name a file, not a folder"));
+            }
+            if target.is_doc(&p) || target.is_user_path(&p) {
+                return Err(format!("hide {p}: managed document or user file"));
+            }
+            if puts.contains_key(&p) {
+                return Err(format!("hide {p}: the mod also puts it"));
+            }
+            hides.insert(p);
         }
         for v in manifest.cpk_root.iter().chain(&manifest.lua_module) {
             if v.contains(['"', '\r', '\n']) || v.trim().is_empty() {
@@ -116,6 +136,7 @@ impl Package {
             dir,
             manifest,
             puts,
+            hides,
         })
     }
 }
@@ -179,8 +200,8 @@ pub fn ini_key(value: &str) -> String {
     value.trim().replace('/', "\\").to_ascii_lowercase()
 }
 
-/// On a case-insensitive filesystem `A.dll` and `a.dll` are one file: every put takes the
-/// spelling the base uses, else the first package (by id) that puts it, so build, plan and
+/// On a case-insensitive filesystem `A.dll` and `a.dll` are one file: every put (and hide) takes
+/// the spelling the base uses, else the first package (by id) that puts it, so build, plan and
 /// apply see one path, the base file is kept before it is replaced and put back after.
 pub fn fold_case(pkgs: &mut BTreeMap<String, Package>, base: &TreeManifest) {
     let mut seen: BTreeMap<String, String> = base
@@ -191,6 +212,10 @@ pub fn fold_case(pkgs: &mut BTreeMap<String, Package>, base: &TreeManifest) {
         p.puts = std::mem::take(&mut p.puts)
             .into_iter()
             .map(|(k, f)| (seen.entry(k.to_ascii_lowercase()).or_insert(k).clone(), f))
+            .collect();
+        p.hides = std::mem::take(&mut p.hides)
+            .into_iter()
+            .map(|k| seen.entry(k.to_ascii_lowercase()).or_insert(k).clone())
             .collect();
     }
 }

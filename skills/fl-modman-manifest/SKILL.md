@@ -14,13 +14,15 @@ archive and its readme or download page. `docs/mod-toml.md` is the schema; this 
 
 ## Hard Rules
 
-- Keys: `name`, `version`, `exe`, `cpk_root`, `lua_module`, `map_teams`, `[[put]] from/to`. Any other key fails to load.
+- Keys: `name`, `version`, `exe`, `cpk_root`, `lua_module`, `map_teams`, `hide`, `[[put]] from/to`. Any other key
+  fails to load. `hide` goes above the first `[[put]]`.
 - Every value traces to the readme, the page or the archive listing. Unknowns go in your report as [U], never guessed.
 - `from` is relative to `mods/<id>/` after import (payload table, step 2). `to` is `@game @sider @livecpk @modules
   @stadiums @download @data` + path; a trailing `/` means folder. `cpk_root` values start with `.\`.
 - `map_teams` row: `teamId, slot, name, folder # comment`, one row per team.
 - **Refuse** (no manifest; say which rule): `.exe` installers; save/edit files (`EDIT00000000`, option files);
-  replacing `sider.ini`, `sider.dll`, `exe.name` or the game exe; deleting a base file, folder or `lua.module` line;
+  replacing `sider.ini`, `sider.dll`, `exe.name` or the game exe; deleting a folder, a `lua.module` line, a
+  document or a file the game did not ship with (only stock files can be hidden);
   a module that must load above or between base lines; rows in other tables (kitserver `map.txt`,
   `map_competitions.txt`, `config.xml`); copying into another mod's or the base's folder (stadium `AddOn`).
   When part of the mod is expressible, offer that part as its own mod.
@@ -35,6 +37,7 @@ archive and its readme or download page. `docs/mod-toml.md` is the schema; this 
 | copy `content`, `livecpk`, `modules` to the Sider folder | folder puts → `@sider/content/`, `@livecpk/`, `@modules/` + their lines |
 | stadium to `content\stadium-server` + map_teams line | put → `@stadiums/<F>/` + that row (FL27 reads `content/stadiums`) |
 | replace / "delete A, rename B to A" in `download` | put `B` → `@download/A` (the original is kept for undo) |
+| "remove / delete `A` in Data folder" (a stock file) | `hide = ["@data/A"]` (kept for undo; refused if no base has `A`) |
 | copy dll / preset ini next to the exe | put → `@game/` |
 | "at the very top", "if not already done", CommonLib / nesalib first | nothing: new roots go first, values dedupe, FL27 loads both libs first |
 | needs StadiumServer / BannerServer / Sider ≥ v | skip servers FL27 ships (`common\stadiums.lua` 1.60); report the requirement |
@@ -55,7 +58,7 @@ of that team's row in the base `map_teams.txt` (`fl-modman import --team <id>[,<
    detected by their `stadium*` entry or `AddOn/` folder; `--team id,slot` only generates a row without
    `--manifest` and is an error on anything else.
 4. **Dry run**: `fl-modman apply` without `--yes` reloads every manifest and prints the plan. Done when its
-   `cpk.root` / `lua.module` / `map_teams` lines and puts match the readme, and every conflict is explained. A
+   `cpk.root` / `lua.module` / `map_teams` lines, puts and `- hide` lines match the readme, and every conflict is explained. A
    "managed document or user file" error names a file to drop (`sider.ini`, `map_teams.txt`,
    `content/*/config.ini`, `ReShade.ini`). Pass `--yes` only when the user asks.
 

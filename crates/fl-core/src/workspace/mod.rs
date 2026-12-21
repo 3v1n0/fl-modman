@@ -45,14 +45,31 @@ pub enum Status {
 }
 
 /// A generation: the mods in effect and the expected tree, as the base snapshot plus `files`,
-/// the paths whose content differs from it.
+/// the paths whose content differs from it, minus `hidden`, the base files its mods hide.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Generation {
     pub status: Status,
     pub note: String,
     pub base: String,
     pub mods: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden: BTreeSet<String>,
     pub files: TreeManifest,
+}
+
+impl Generation {
+    /// The expected tree over the base files `base`.
+    pub fn expected(&self, base: &TreeManifest) -> TreeManifest {
+        let mut out = base.clone();
+        out.extend(self.files.clone());
+        out.retain(|p, _| !self.hidden.contains(p));
+        out
+    }
+
+    /// A path this generation placed or hid.
+    pub fn owns(&self, p: &str) -> bool {
+        self.files.contains_key(p) || self.hidden.contains(p)
+    }
 }
 
 pub struct Workspace {
