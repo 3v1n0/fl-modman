@@ -132,6 +132,27 @@ fn hiding_a_document_or_a_dotdot_path_is_refused() {
     assert!(ws.state.mods.is_empty(), "nothing was added");
 }
 
+#[test]
+fn a_stock_file_missing_when_first_hidden_is_drift_then_accept_drift_and_disable_work() {
+    let (game, mut ws) = lab_dt18("hide-missing");
+    fs::remove_file(game.join(DT18)).unwrap(); // the user followed the readme by hand
+    import_with(&mut ws, "hide-missing-src", IGNITE).unwrap();
+    let before = tree(&game);
+    match apply(&mut ws) {
+        Err(fl_core::Error::Drift(d)) => assert_eq!(d, [DT18]),
+        other => panic!("expected drift, got {other:?}"),
+    }
+    assert_eq!(tree(&game), before, "nothing written");
+    assert_eq!(ws.accept_drift().unwrap(), [DT18]);
+    apply(&mut ws).unwrap();
+    assert!(!game.join(DT18).exists());
+    assert!(!ws.dir.join("originals").join(DT18).exists());
+    ws.state.disabled = ws.state.mods.iter().cloned().collect();
+    apply(&mut ws).unwrap();
+    assert!(!game.join(DT18).exists(), "disabling restores nothing");
+    assert!(!game.join(DT13).exists());
+}
+
 /// The fixture game without `Data/dt18_all.cpk` (deleted by hand before init), with a workspace.
 fn lab_without_dt18(name: &str) -> (PathBuf, Workspace) {
     let root = fresh(name);

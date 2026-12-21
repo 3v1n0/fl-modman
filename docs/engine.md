@@ -68,8 +68,10 @@ If the game has that file, import and apply refuse the hide, as no original coul
 first, like a replaced file) and removes it; disabling the mod, rolling back to a generation without it and disable
 all put it back byte for byte. A hide is an overlap like a put: a put and a hide of one path conflict and the lower
 mod wins (the file is placed, or hidden), reported like any conflict; two mods hiding one file agree. The plan lists
-`- hide <path>  <mod>` (the GUI confirm text shows it as a warning) and import prints `- hide <path>`. A hidden path
-is a path the operation touches (drift if the file is back), and `check` expects it absent.
+`- hide <path>  <mod>` (the GUI confirm text shows it as a warning) and import prints `- hide <path>`. Every path a
+mod hides is a drift path: a hidden file that is back is drift, and a stock file already missing when the hide is first
+applied (the user followed the readme by hand) is drift before anything is written; `accept-drift` takes it out of
+the base, the hide is then a no-op and disabling the mod restores nothing. `check` expects a hidden path absent.
 
 **Apply.** Refuses while an `in-progress` generation exists (every command does), while the game runs (a process
 whose name or argv[0] file name is `FL_2027.exe`), and on drift. Then: check every source exists with the size the

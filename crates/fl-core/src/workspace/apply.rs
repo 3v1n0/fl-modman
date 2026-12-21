@@ -25,8 +25,8 @@ struct Check {
 }
 
 impl Workspace {
-    /// Plans `list` against the disk; drift is every path fl-modman placed (the last complete
-    /// generation's files), every path the plan touches and the exe (its hash guards mods),
+    /// Plans `list` against the disk; drift is every path fl-modman placed or hid (the last
+    /// complete generation's files and hides), every path the plan touches or hides and the exe (its hash guards mods),
     /// whose content differs from the expected tree. A base file no mod placed and the plan leaves as
     /// it is (a cache the game rewrites) is neither restored nor drift, as in MO2 and Vortex.
     /// Only the paths fl-modman knows (base, last generation, every mod's puts, the documents)
@@ -79,7 +79,13 @@ impl Workspace {
             !((ignored || untouched) && b3(&expected, p) == b3(&want, p))
         });
         let touched = plan.ops.iter().map(Op::path);
-        let placed = last.files.keys().chain(&last.hidden);
+        // Every hide is a drift path: a stock file already missing when first hidden is drift
+        // (accept-drift takes it out of the base), never a hide with no original kept.
+        let placed = last
+            .files
+            .keys()
+            .chain(&last.hidden)
+            .chain(desired.hidden.keys());
         let paths = placed.map(String::as_str).chain(touched);
         let paths: BTreeSet<&str> = paths.chain([t.exe.as_str()]).collect();
         let drift = paths

@@ -44,5 +44,6 @@ Roots (`targets/fl27.toml`): `@game`, `@sider`, `@livecpk`, `@modules`, `@stadiu
 - `hide` removes stock game files (files of the base snapshot) while the mod is on: the original is kept in
   `originals/` and comes back when the mod is switched off. It may not name a managed document, a folder or a path
   the same mod puts. A path the game did not have at init is a no-op ("already absent") while it is still absent; if
-  the game has it now, the hide is refused (no original could be kept). A put and a hide of one path conflict like
+  the game has it now, the hide is refused (no original could be kept). A base file already deleted by hand when the
+  hide is first applied is drift: `accept-drift`, then apply. A put and a hide of one path conflict like
   two puts.

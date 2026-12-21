@@ -328,3 +328,48 @@ fn import_a_manifest_that_hides_a_stock_file_and_apply_it() {
     let back = fs::read(game.join("Data/dt18_all.cpk")).unwrap();
     assert!(ok && back == b"stock dt18", "{out}");
 }
+
+#[test]
+fn a_stock_file_deleted_by_hand_before_its_hide_is_drift_and_disable_still_works() {
+    let root = fresh("cli-hide-missing");
+    let game = root.join("Games/FL27");
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fl27-game"),
+        &game,
+    );
+    fs::write(game.join("Data/dt18_all.cpk"), "stock dt18").unwrap();
+    let src = root.join("src/Ignite");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("dt13_all.cpk"), "mod dt13").unwrap();
+    let manifest = root.join("mod.toml");
+    let toml = "hide = [\"@data/dt18_all.cpk\"]\n\n[[put]]\n\
+                from = \"game/dt13_all.cpk\"\nto = \"@data/\"\n";
+    fs::write(&manifest, toml).unwrap();
+    let (g, s, m) = (
+        game.to_str().unwrap(),
+        src.to_str().unwrap(),
+        manifest.to_str().unwrap(),
+    );
+    let ws = root.join("Games/fl-modman");
+    let ws = ws.to_str().unwrap();
+    assert!(fl(&root, &["init", g]).0);
+    fs::remove_file(game.join("Data/dt18_all.cpk")).unwrap();
+    let import = ["-w", ws, "import", s, "--type", "loose", "--manifest", m];
+    assert!(fl(&root, &import).0);
+
+    let (ok, out) = fl(&root, &["-w", ws, "apply", "--yes"]);
+    assert!(
+        !ok && out.contains("changed outside fl-modman") && out.contains("Data/dt18_all.cpk"),
+        "{out}"
+    );
+    assert!(!game.join("Data/dt13_all.cpk").exists(), "nothing written");
+    let (ok, out) = fl(&root, &["-w", ws, "accept-drift"]);
+    assert!(ok && out.contains("1 file(s) taken into the base"), "{out}");
+    let (ok, out) = fl(&root, &["-w", ws, "apply", "--yes"]);
+    assert!(ok && game.join("Data/dt13_all.cpk").exists(), "{out}");
+    assert!(fl(&root, &["-w", ws, "disable", "ignite"]).0);
+    let (ok, out) = fl(&root, &["-w", ws, "apply", "--yes"]);
+    assert!(ok, "{out}");
+    assert!(!game.join("Data/dt18_all.cpk").exists());
+    assert!(!game.join("Data/dt13_all.cpk").exists());
+}
