@@ -14,6 +14,10 @@ use crate::error::{Result, input, io};
 pub const KEEP: usize = 20;
 /// [`tail`] reads at most this much from the end of a file.
 const TAIL_BYTES: u64 = 1 << 20;
+/// What a snapshot keeps of one log (its end) and of all logs together: a mod can ship a huge
+/// `*.log`, and 20 snapshots of it must not fill the disk.
+const SNAP_FILE_BYTES: u64 = 16 << 20;
+const SNAP_TOTAL_BYTES: u64 = 64 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogFile {
@@ -198,17 +202,27 @@ pub fn snapshot(game: &Path, ws: &Path) -> Result<Option<PathBuf>> {
         return Err(input("too many log snapshots in one second"));
     }
     let dir = name(next);
-    let copy = |f: &LogFile| {
+    let mut budget = SNAP_TOTAL_BYTES;
+    let mut copy = |f: &LogFile| {
+        let keep = f.size.min(SNAP_FILE_BYTES).min(budget);
+        if keep == 0 && f.size > 0 {
+            return Ok(());
+        }
+        budget -= keep;
         let to = dir.join(&f.rel);
         let parent = to.parent().unwrap_or(&dir);
         fs::create_dir_all(parent).map_err(io(parent))?;
-        fs::copy(&f.path, &to).map_err(io(&f.path))?;
+        let mut from = File::open(&f.path).map_err(io(&f.path))?;
+        from.seek(SeekFrom::Start(f.size - keep))
+            .map_err(io(&f.path))?;
+        let mut out = File::create(&to).map_err(io(&to))?;
+        std::io::copy(&mut from.take(keep), &mut out).map_err(io(&to))?;
         // The copy keeps the original's time, so the next snapshot compares against it.
         let out = File::options().write(true).open(&to);
         out.and_then(|o| o.set_modified(f.modified))
             .map_err(io(&to))
     };
-    if let Err(e) = now.iter().try_for_each(copy) {
+    if let Err(e) = now.iter().try_for_each(&mut copy) {
         let _ = fs::remove_dir_all(&dir);
         return Err(e);
     }

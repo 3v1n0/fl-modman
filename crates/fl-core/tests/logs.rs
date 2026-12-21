@@ -134,3 +134,17 @@ fn no_logs_no_snapshot() {
     assert!(logs::snapshot(&g, &ws).unwrap().is_none());
     assert!(logs::sessions(&ws).is_empty());
 }
+
+#[test]
+fn a_snapshot_keeps_only_the_end_of_a_huge_log() {
+    let g = fresh("logs-huge");
+    let mut big = vec![b'a'; 20 << 20];
+    big.extend_from_slice(b"\nthe end\n");
+    fs::create_dir_all(&g).unwrap();
+    fs::write(g.join("huge.log"), &big).unwrap();
+    let ws = fresh("logs-huge-ws");
+    let dir = logs::snapshot(&g, &ws).unwrap().expect("a snapshot");
+    let kept = fs::read(dir.join("huge.log")).unwrap();
+    assert_eq!(kept.len(), 16 << 20);
+    assert!(kept.ends_with(b"\nthe end\n"));
+}
