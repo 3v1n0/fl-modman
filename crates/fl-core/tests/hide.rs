@@ -204,6 +204,34 @@ fn hiding_a_file_in_the_game_but_not_in_the_base_is_refused() {
     assert_eq!(tree(&game), before);
 }
 
+#[test]
+fn hiding_the_game_exe_or_version_file_is_refused_in_any_case() {
+    let (_, mut ws) = lab_dt18("hide-exe");
+    let t = target();
+    let (exe, ver) = (t.exe.clone(), t.version_file.clone());
+    for (i, name) in [
+        exe.clone(),
+        exe.to_ascii_lowercase(),
+        exe.to_ascii_uppercase(),
+        ver.clone(),
+        ver.to_ascii_uppercase(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let toml = format!(
+            "hide = [\"@game/{name}\"]\n{}",
+            IGNITE.lines().skip(1).collect::<Vec<_>>().join("\n")
+        );
+        let err = import_with(&mut ws, &format!("hide-exe-{i}"), &toml)
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("game version"), "{name}: {err}");
+    }
+    assert!(ws.state.mods.is_empty(), "nothing was added");
+}
+
 fn hider(group: &str, id: &str, path: &str) -> Package {
     write_pkg(group, id, &format!("hide = [\"{path}\"]\n"), &[])
 }

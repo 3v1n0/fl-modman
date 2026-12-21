@@ -42,8 +42,8 @@ Roots (`targets/fl27.toml`): `@game`, `@sider`, `@livecpk`, `@modules`, `@stadiu
   row equal to it (same slot, name and folder) stays in place.
 - A put may not target `sider.ini`, `map_teams.txt` or a user path (logs, caches, `ReShade.ini`, …).
 - `hide` removes stock game files (files of the base snapshot) while the mod is on: the original is kept in
-  `originals/` and comes back when the mod is switched off. It may not name a managed document, a folder or a path
-  the same mod puts. A path the game did not have at init is a no-op ("already absent") while it is still absent; if
+  `originals/` and comes back when the mod is switched off. It may not name a managed document, a folder, a path
+  the same mod puts, or the game exe or version file (`FL_2027.exe`, `version.ini`, any case). A path the game did not have at init is a no-op ("already absent") while it is still absent; if
   the game has it now, the hide is refused (no original could be kept). A base file already deleted by hand when the
   hide is first applied is drift: `accept-drift`, then apply. A put and a hide of one path conflict like
   two puts.

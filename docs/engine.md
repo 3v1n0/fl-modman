@@ -61,7 +61,8 @@ the payload (every `put.from` matches a file). The mod is built in `staging/` an
 
 **Hide.** A mod that asks the user to remove a stock file ("remove dt18_all.cpk in Data Folder") says so in its
 `mod.toml`: `hide = ["@data/dt18_all.cpk"]` (any `@root/path`). A managed document or user file, a folder, a path
-with `..` or not under a root and a file the mod also puts are refused. A path the base snapshot does not have (the
+with `..` or not under a root, a file the mod also puts and the target's `exe` and `version_file` (`FL_2027.exe`,
+`version.ini`, in any case: fl-modman reads them to tell the game version) are refused. A path the base snapshot does not have (the
 user deleted the file by hand before `init`) is a no-op while the game lacks it too: import prints `- hide <path>:
 already absent` and the plan `? hide <path>: already absent`, nothing is kept and disabling the mod restores nothing.
 If the game has that file, import and apply refuse the hide, as no original could be kept. Apply keeps the file in `originals/` (hashed

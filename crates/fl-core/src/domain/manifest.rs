@@ -103,6 +103,15 @@ impl Package {
             if puts.contains_key(&p) {
                 return Err(format!("hide {p}: the mod also puts it"));
             }
+            // fl-modman reads both to tell the game version; any case (Windows, Wine).
+            if [&target.exe, &target.version_file]
+                .iter()
+                .any(|f| p.eq_ignore_ascii_case(f))
+            {
+                return Err(format!(
+                    "hide {p}: the game exe or version file (fl-modman reads it to tell the game version)"
+                ));
+            }
             hides.insert(p);
         }
         for v in manifest.cpk_root.iter().chain(&manifest.lua_module) {
