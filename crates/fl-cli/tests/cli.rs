@@ -4,6 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The quote the CLI puts around a path in a printed command.
+const QUOTE: char = if cfg!(windows) { '"' } else { '\'' };
+
 fn fresh(name: &str) -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&d);
@@ -80,10 +83,11 @@ fn init_import_apply_history_settings() {
         ok && out.contains("imported machete-cursors (Livecpk, root Machete)"),
         "{out}"
     );
+    let q = QUOTE;
     let note = format!(
         "  note: fl-modman does not know this file: it guessed how to install it, so it may or \
          may not work\n  note: if the game then does not start, switch the mod off with:\n  \
-         fl-modman -w '{ws}' disable machete-cursors\n  fl-modman -w '{ws}' apply --yes\n"
+         fl-modman -w {q}{ws}{q} disable machete-cursors\n  fl-modman -w {q}{ws}{q} apply --yes\n"
     );
     assert!(out.ends_with(&note), "{out}");
     let (ok, out) = fl(&root, &["-w", ws, "check"]);
@@ -460,10 +464,11 @@ fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() 
     assert!(known(&["apply", "--yes"]).0);
     // The next version while the old one is on: refused, with the command on its own line.
     let (ok, out) = known(&["import", v2]);
+    let q = QUOTE;
     let refused = format!(
         "You have Focus 1.0 (focus-v1). This file is Focus 2.0.\n\
          To replace it with Focus 2.0, run:\n  \
-         fl-modman -w '{ws}' import '{v2}' --update focus-v1\n"
+         fl-modman -w {q}{ws}{q} import {q}{v2}{q} --update focus-v1\n"
     );
     assert!(!ok && out.contains(&refused), "{out}");
     let (ok, out) = known(&["import", v2, "--update", "focus-v1"]);
@@ -488,7 +493,7 @@ fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() 
         "This may be a newer Focus that fl-modman does not know yet: it has the same name or \
          files as Focus 2.0 (focus-v2), which you have.\n\
          To replace Focus 2.0 with this file, run:\n  \
-         fl-modman -w '{ws}' import '{v3}' --update focus-v2\n\
+         fl-modman -w {q}{ws}{q} import {q}{v3}{q} --update focus-v2\n\
          If it is a different mod, switch focus-v2 off, import this file, and switch focus-v2 \
          on again.\n"
     );
@@ -511,7 +516,7 @@ fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() 
     let (ok, out) = known(&["import", v2]);
     let refused = format!(
         "Focus 2.0 is already in your list, switched off (focus-v2).\n\
-         To switch it on, run:\n  fl-modman -w '{ws}' enable focus-v2\n"
+         To switch it on, run:\n  fl-modman -w {q}{ws}{q} enable focus-v2\n"
     );
     assert!(!ok && out.contains(&refused), "{out}");
     assert!(known(&["enable", "focus-v1"]).0);
