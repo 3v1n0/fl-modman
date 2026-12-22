@@ -87,9 +87,11 @@ installed (base)" card opens with A, one row per item).
    the preset as `custom` at once, choosing a preset sets every field). One Save writes both files, each with a
    backup, after a confirm, refused while the game runs; plus the Proton launch-options diagnostic (read only).
    The **Updates** card (after Look, `updates.rs`) shows this version and the latest release, the "Check for new
-   versions at start" stepper (default on) and one row: **Update now to X** (a confirm naming the version and the
-   files replaced, then a job; never offered while another job runs, as screens are hidden then) or **Check now**.
-   A newer release found at start is also said on the banner unless a message is showing.
+   versions at start" stepper (default on) and one row: **Update now to X** (the question "A new version is
+   available", then a job; never offered while another job runs, as screens are hidden then) or **Check now**.
+   A newer release found at start opens the same question once no other question or job is on screen. Only a copy
+   that cannot update itself (built from source) shows a banner instead, with the releases page, unless a message
+   is showing.
 6. **Storage**: measured on a background thread when the tab opens and after Free, never per frame
    (`Workspace::usage`, stat only). A ⚠ line when the workspace and the game are on different filesystems, a
    compact Workspace card (two text lines: mods, only in the workspace, originals, history, staging leftovers, total;

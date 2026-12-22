@@ -41,22 +41,36 @@ fl-modman doctor                         # Proton launch options (never edits St
 fl-modman update [--yes]                 # this version and the latest release; --yes installs a newer one
 ```
 
-**Update.** `releases/latest` of the GitHub API, through the system `curl` (`-fsSL`, a time limit, https only, also
-after redirects); only URLs under `https://api.github.com/repos/NoRoboto/fl-modman/` and
-`https://github.com/NoRoboto/fl-modman/releases/download/` are fetched. A release counts only when its tag is
-`vX.Y.Z`, it is neither a draft nor a pre-release and it is strictly newer than the running version (never a
-downgrade). The package is picked by name: `fl-modman-<ver>-x86_64.AppImage` on Linux,
-`fl-modman-<ver>-windows-x86_64.zip` on Windows, each with its `.sha256` asset. `--yes` downloads it to
-`<name>.flmm-update` next to the install, refuses and deletes it when its SHA-256 differs, then swaps: the AppImage
-(`$APPIMAGE`) is made executable and renamed over the old one; on Windows `fl-modman.exe` and `fl-modman-gui.exe`
-are extracted to `<exe>.flmm-new`, each old exe renamed to `<exe>.old` (a running exe can be renamed, not
-overwritten) and the new one moved in, and on any failure the swapped ones are put back. The next start of either
-program deletes the `.old` files. A Linux build that is not the AppImage refuses (`$APPIMAGE` unset): the release
-has no plain binary to put in its place. The GUI checks at start on a background thread (5 s; a failure is only
-printed to stderr and shown in Game settings > Updates), keeps the "Check for new versions at start" choice in
-`$XDG_CONFIG_HOME/fl-modman/update-check` (`%APPDATA%` on Windows), installs as a job after a confirm and offers
-**Restart now**, which starts the new GUI with the same arguments and closes the old one. No workspace file is read
-or written.
+**Update.** `releases/latest` of the GitHub API, through the system `curl` (`-q -fsSL`: the user's `.curlrc` is
+ignored; https only, also after redirects; connect 15 s, fails under 1 KiB/s for 30 s, plus an overall limit of
+5 s for the GUI check, 30 s for the CLI check, 60 s for the `.sha256`, 1800 s for the package); only URLs under
+`https://api.github.com/repos/NoRoboto/fl-modman/` and `https://github.com/NoRoboto/fl-modman/releases/download/`
+are fetched. curl's own error goes to stderr; the player reads "Couldn't reach GitHub (no internet?)". A release
+counts only when its tag is `vX.Y.Z`, it is neither a draft nor a pre-release and it is strictly newer than the
+running version (never a downgrade); `release::offer` decides, for the GUI and the CLI alike. `--yes` downloads the
+package to a new file `<name>.<pid>.flmm-update` next to the install (`create_new`, never an existing file or link),
+deletes it when its SHA-256 differs (both hashes go to stderr), then swaps: the AppImage is made executable and
+renamed over the old one; on Windows `fl-modman.exe` and `fl-modman-gui.exe` are extracted to `<exe>.flmm-new`, each
+old exe renamed to `<exe>.old` (a running exe can be renamed, not overwritten) and the new one moved in, and on any
+failure the swapped ones are put back. At the next start of either program each `<exe>.old` is deleted, or renamed
+back when its exe is missing (an update stopped half-way), and stale `fl-modman-*.flmm-update` files of any process
+are deleted. A build from source refuses: on Linux anything but the AppImage (`$APPIMAGE` counts only when the
+running exe is inside `$APPDIR`, both set by the AppImage runtime), on Windows an exe in `target\release` or
+`target\debug`. The GUI checks at start on a background thread (a failure is only printed to stderr and shown in
+Game settings > Updates), keeps the "Check for new versions at start" choice in
+`$XDG_CONFIG_HOME/fl-modman/update-check` (`%APPDATA%` on Windows), asks "A new version is available", installs as a
+job and offers **Restart now**, which starts the new GUI with no arguments (it reopens the last workspace and picks
+fullscreen by itself; the environment is kept) and closes the old one. No workspace file is read or written.
+
+**Release contract.** The updater relies on every release keeping these; changing one breaks the update of every
+copy already installed:
+
+- the repository stays `NoRoboto/fl-modman`;
+- tags are exactly `vX.Y.Z`, and no pre-release is ever marked Latest;
+- the assets are named `fl-modman-X.Y.Z-x86_64.AppImage` and `fl-modman-X.Y.Z-windows-x86_64.zip`, each with a
+  `.sha256` asset (`<name>.sha256`) holding `<hex>  <name>` as `sha256sum` writes it;
+- the Windows zip holds `fl-modman.exe` and `fl-modman-gui.exe` at its top;
+- the GUI starts with no arguments after an update, so it must keep opening the last workspace on its own.
 
 **Import.** zip, 7z and rar in process only (rar with `rars`, RAR 1.5 to 7); no system extractor is ever run, since
 none would be held to the limits. A password-protected rar or 7z (also with encrypted headers) is refused with "the

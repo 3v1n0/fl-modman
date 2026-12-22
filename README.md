@@ -87,9 +87,10 @@ has no `settings.dat` until the game's Settings.exe runs once (or a match is sta
 shows the rendering options.
 
 **Updates.** At start fl-modman asks GitHub for the latest release (5 seconds at most, in the background; switch it
-off in Game settings > Updates). When a newer one is out, a banner says so and **Update now** installs it after a
-confirm: the download is checked against the release's SHA-256 and swapped in, and if anything fails the version you
-had stays. Then **Restart now**. Your mods and the workspace are not touched.
+off in Game settings > Updates). When a newer one is available, it asks "A new version is available": **Update now**
+downloads it from GitHub, checks it and puts it in place of this one; if anything fails, nothing changes. Then
+**Restart now**. Your mods, workspace and game are not touched. A copy built from source cannot update itself: it
+shows a banner with the releases page instead.
 
 ## Storage
 
