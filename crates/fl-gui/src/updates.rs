@@ -71,7 +71,7 @@ pub fn check(app: &mut App) {
 pub fn poll(app: &mut App) {
     if let Some(r) = app.updates.job.as_ref().and_then(Job::poll) {
         app.updates.job = None;
-        arrived(app, r);
+        arrived(app, r, Install::current().is_ok());
     }
     // Asked once, when nothing else is on screen (the mod list loads at start).
     if app.updates.offer && !app.occupied() {
@@ -83,7 +83,8 @@ pub fn poll(app: &mut App) {
 /// A newer release: the question "update now?" when this install can update itself, else a
 /// note on the banner (unless a message is showing). A failure only goes to stderr and the
 /// card (no network is normal on a handheld).
-fn arrived(app: &mut App, r: Result<Latest>) {
+/// `installable`: this install can update itself ([`Install::current`]).
+fn arrived(app: &mut App, r: Result<Latest>, installable: bool) {
     app.updates.latest = match r {
         Ok(l) => l,
         Err(e) => {
@@ -92,7 +93,7 @@ fn arrived(app: &mut App, r: Result<Latest>) {
         }
     };
     if let Latest::Newer { version, .. } = &app.updates.latest {
-        if Install::current().is_ok() {
+        if installable {
             app.updates.offer = true;
         } else if !app.has_banner() {
             let msg =
@@ -226,22 +227,28 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_release_this_build_cannot_install_is_a_banner_and_a_failure_stays_quiet() {
+    fn a_newer_release_is_asked_when_installable_else_a_banner_and_a_failure_stays_quiet() {
         let mut app = App::default();
-        arrived(&mut app, Ok(Latest::UpToDate("v0.4.3".into())));
-        assert!(!app.has_banner());
-        arrived(&mut app, Err(input("offline")));
+        arrived(&mut app, Ok(Latest::UpToDate("v0.4.3".into())), true);
+        assert!(!app.has_banner() && !app.updates.offer);
+        arrived(&mut app, Err(input("offline")), true);
         assert!(
             !app.has_banner(),
             "a failed check is not shown on the banner"
         );
         assert!(matches!(app.updates.latest, Latest::Failed(_)));
-        arrived(&mut app, newer());
-        assert!(app.has_banner());
+        // This install can update itself: the question waits for a free screen.
+        arrived(&mut app, newer(), true);
+        assert!(app.updates.offer && !app.has_banner());
         assert!(matches!(app.updates.latest, Latest::Newer { .. }));
+        // It cannot (a source build): a note on the banner instead.
+        let mut app = App::default();
+        arrived(&mut app, newer(), false);
+        assert!(app.has_banner() && !app.updates.offer);
         // An error on the banner is never replaced by the update news.
+        let mut app = App::default();
         app.error("disk full");
-        arrived(&mut app, newer());
+        arrived(&mut app, newer(), false);
         assert_eq!(app.banner_text(), Some("disk full"));
     }
 }
