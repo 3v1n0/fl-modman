@@ -161,6 +161,31 @@ fn an_unknown_archive_gets_a_note_with_its_version_tied_files_and_a_known_one_ge
 }
 
 #[test]
+fn parts_of_a_mod_under_three_wrapper_folders_are_all_offered_as_roots() {
+    let deep = zip(
+        &fresh("ver-deep-zip").join("Deep.zip"),
+        &[
+            ("Pack/V1/Game/README.txt", "read me"),
+            ("Pack/V1/Game/modules/deep.lua", "-- text"),
+            ("Pack/V1/Game/livecpk/deep cup/common/a.bin", "x"),
+        ],
+    );
+    let (_, mut ws) = lab("ver-deep");
+    let Err(fl_core::Error::AmbiguousRoot(roots)) = import(&mut ws, &deep, Options::default())
+    else {
+        panic!("expected the two parts as candidates");
+    };
+    let roots: Vec<_> = roots.iter().map(|(r, k)| format!("{r} {k:?}")).collect();
+    assert_eq!(
+        roots,
+        [
+            "Pack/V1/Game/livecpk/deep cup Livecpk",
+            "Pack/V1/Game/modules Lua"
+        ]
+    );
+}
+
+#[test]
 fn a_given_manifest_gets_no_note_and_a_long_list_of_tied_files_is_cut() {
     let names: Vec<String> = (0..12)
         .map(|i| format!("Many/modules/m{i:02}.dll"))

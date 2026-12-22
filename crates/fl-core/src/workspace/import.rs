@@ -146,7 +146,8 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
         }
     }
     let reached = dir;
-    let (mut found, mut todo) = (Vec::new(), vec![(top.to_path_buf(), 0)]);
+    // Depth counts from where the wrappers end, so a deeply wrapped mod keeps every part.
+    let (mut found, mut todo) = (Vec::new(), vec![(reached.clone(), 0)]);
     while let Some((dir, depth)) = todo.pop() {
         let l = listing(&dir, base, t)?;
         match kinds::detect(&l) {
