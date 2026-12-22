@@ -33,6 +33,8 @@ pub enum Latest {
 
 pub struct Updates {
     pub latest: Latest,
+    /// A newer release this install can take: ask once the screen is free.
+    offer: bool,
     job: Option<Job<Latest>>,
     /// Check at every start (a choice kept like the background's).
     pub at_start: bool,
@@ -43,6 +45,7 @@ impl Default for Updates {
         let at_start = crate::theme::saved_update_check();
         Updates {
             latest: Latest::Unknown,
+            offer: false,
             job: None,
             at_start,
         }
@@ -70,10 +73,16 @@ pub fn poll(app: &mut App) {
         app.updates.job = None;
         arrived(app, r);
     }
+    // Asked once, when nothing else is on screen (the mod list loads at start).
+    if app.updates.offer && !app.occupied() {
+        app.updates.offer = false;
+        ask(app);
+    }
 }
 
-/// A newer release is said on the banner unless a message is showing; a failure only goes to
-/// stderr and the card (no network is normal on a handheld).
+/// A newer release: the question "update now?" when this install can update itself, else a
+/// note on the banner (unless a message is showing). A failure only goes to stderr and the
+/// card (no network is normal on a handheld).
 fn arrived(app: &mut App, r: Result<Latest>) {
     app.updates.latest = match r {
         Ok(l) => l,
@@ -82,11 +91,14 @@ fn arrived(app: &mut App, r: Result<Latest>) {
             Latest::Failed(e.to_string())
         }
     };
-    if let Latest::Newer { version, .. } = &app.updates.latest
-        && !app.has_banner()
-    {
-        let msg = format!("fl-modman {version} is out: Game settings > Updates installs it.");
-        app.info(msg);
+    if let Latest::Newer { version, .. } = &app.updates.latest {
+        if Install::current().is_ok() {
+            app.updates.offer = true;
+        } else if !app.has_banner() {
+            let msg =
+                format!("fl-modman {version} is available: github.com/NoRoboto/fl-modman/releases");
+            app.info(msg);
+        }
     }
 }
 
@@ -147,15 +159,20 @@ fn ask(app: &mut App) {
         Install::AppImage(p) => p.display().to_string(),
     };
     let body = format!(
-        "{CURRENT} → {version}\n\n\
+        "fl-modman {version} is available (you have {CURRENT}).\n\
+         Do you want to update now?\n\n\
          fl-modman downloads {} from GitHub, checks it against the release's SHA-256 and\n\
          then replaces {what}.\n\
          If anything fails, this version stays as it is. Your mods, the workspace and the game\n\
          are not touched. Restart fl-modman afterwards to use the new version.",
         pkg.name
     );
-    let title = format!("Update fl-modman to {version}?");
-    app.ask(&title, body, "Update", Act::Update);
+    app.ask(
+        "A new version is available",
+        body,
+        "Update now",
+        Act::Update,
+    );
 }
 
 /// The confirmed update as a job; once in, offers the restart.
@@ -209,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_release_shows_a_banner_and_a_failure_stays_quiet() {
+    fn a_newer_release_this_build_cannot_install_is_a_banner_and_a_failure_stays_quiet() {
         let mut app = App::default();
         arrived(&mut app, Ok(Latest::UpToDate("v0.4.3".into())));
         assert!(!app.has_banner());

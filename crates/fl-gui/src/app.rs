@@ -289,6 +289,11 @@ impl App {
         self.banner.is_some()
     }
 
+    /// A question is on screen, or a job runs: not the moment for another question.
+    pub fn occupied(&self) -> bool {
+        self.confirm.is_some() || self.busy.is_some()
+    }
+
     #[cfg(test)]
     pub fn banner_text(&self) -> Option<&str> {
         self.banner.as_ref().map(|b| b.0.as_str())
