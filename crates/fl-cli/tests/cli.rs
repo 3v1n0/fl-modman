@@ -80,6 +80,9 @@ fn init_import_apply_history_settings() {
         ok && out.contains("imported machete-cursors (Livecpk, root Machete)"),
         "{out}"
     );
+    let note = "  note: not in the tested list: imported by its type (Livecpk), it may work\n  \
+                note: if the game does not start, disable machete-cursors and apply again\n";
+    assert!(out.ends_with(note), "{out}");
     let (ok, out) = fl(&root, &["-w", ws, "check"]);
     assert!(
         ok && out.contains("1 mod(s), 1 file(s) hashed, 0 mismatch")

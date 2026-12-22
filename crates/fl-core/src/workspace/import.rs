@@ -6,6 +6,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::Workspace;
@@ -17,7 +18,7 @@ use crate::build::{Conflict, build};
 use crate::catalog::{Catalog, Loader, Release};
 use crate::error::{Error, Result, input, io};
 use crate::kinds::{self, JUNK, Kind, Listing, Root};
-use crate::manifest::{FILE_NAME, INDEX, Manifest, Package, fold_case};
+use crate::manifest::{FILE_NAME, INDEX, Manifest, Package, PutFile, fold_case};
 use crate::paths::{self, ext};
 use crate::target::Target;
 
@@ -59,6 +60,48 @@ pub struct Imported {
     pub conflicts: Vec<Conflict>,
     /// The catalog release the archive was recognised as.
     pub release: Option<Release>,
+    /// Files of a mod the catalog does not know that tie it to one game version.
+    pub signs: Vec<String>,
+    /// Neither the catalog nor a given `mod.toml` says how this mod installs.
+    pub unlisted: bool,
+}
+
+impl Imported {
+    /// What to tell the player about a mod nobody tested; empty for a known one.
+    pub fn notice(&self) -> Vec<String> {
+        if !self.unlisted {
+            return Vec::new();
+        }
+        let kind = self.kind.describe();
+        let mut out = vec![format!(
+            "not in the tested list: imported by its type ({kind}), it may work"
+        )];
+        let tied = |s: &String| format!("{s}: made for one game version, it can fail on another");
+        out.extend(self.signs.iter().map(tied));
+        let id = &self.id;
+        out.push(format!(
+            "if the game does not start, disable {id} and apply again"
+        ));
+        out
+    }
+}
+
+/// Program files and compiled Lua among a package's files, by tree path.
+fn signs(dir: &Path, pkg: &Package) -> Vec<String> {
+    let sign = |(path, put): (&String, &PutFile)| {
+        let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+        let mut head = [0u8; 2];
+        match ext.as_str() {
+            "dll" | "exe" => Some(format!("program file {path}")),
+            "lua" => {
+                let read =
+                    fs::File::open(dir.join(&put.source)).and_then(|mut f| f.read(&mut head));
+                (read.ok() == Some(2) && head == *b"\x1bL").then(|| format!("compiled Lua {path}"))
+            }
+            _ => None,
+        }
+    };
+    pkg.puts.iter().filter_map(sign).collect()
 }
 
 /// The entries of `dir` that matter for detection.
@@ -581,7 +624,14 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         .iter()
         .cloned()
         .partition(|p| base.files.contains_key(p));
+    let unlisted = known.is_none() && opt.manifest.is_none();
+    let signs = match unlisted {
+        true => signs(&dest, &pkgs[&id]),
+        false => Vec::new(),
+    };
     Ok(Imported {
+        signs,
+        unlisted,
         id,
         root,
         kind,

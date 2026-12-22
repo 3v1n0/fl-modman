@@ -129,6 +129,7 @@ fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
             }
             Row::new("Conflicts", conflicts.len().to_string()).show(ui, |_| {});
             conflicts.iter().for_each(|c| ui::badge(ui, c));
+            m.notice().iter().for_each(|n| ui::badge(ui, n));
             ui.weak("Enabled at the bottom of the list (it wins).");
         });
         ui::card(ui, "Files", |ui| {

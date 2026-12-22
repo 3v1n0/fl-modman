@@ -187,6 +187,12 @@ stadium manifest is an error. `--manifest` copies the given `mod.toml` instead o
 the payload as staged (every `put.from` matches a file; a folder of loose files is staged under `game/`), and when a `from` matches nothing the error lists the staged top folders. The mod is built in `staging/` and moved to `mods/` only once its
 `mod.toml` loads; it is enabled at the bottom of the list.
 
+**A mod nobody tested.** When neither the catalog nor a given `mod.toml` says how a mod installs, import installs it
+by its detected type and says so: `Imported::notice` returns the lines the CLI prints as `note:` and the GUI shows in
+the preview. It names each program file (`.dll`, `.exe`) and each compiled Lua module (first bytes `1B 4C`) in the
+package, since those are built for one game EXE and can fail on another, and ends with how to step back (disable the
+mod and apply again). A known archive or a given manifest gets no note. Nothing is stored for it.
+
 **Mod versions.** Version 1 and version 2 of a mod are two mods to the engine: each import is its own immutable
 `mods/<id>/` with its own `mod.toml`, so a generation made with version 1 keeps rolling back to it. Three things
 sit on top of that; `state.toml`, `mod.toml` and `history/` are unchanged.

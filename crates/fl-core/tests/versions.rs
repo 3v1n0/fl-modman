@@ -119,6 +119,34 @@ fn an_unknown_archive_imports_as_without_a_catalog() {
 }
 
 #[test]
+fn an_unlisted_mod_says_so_and_names_what_ties_it_to_a_game_version() {
+    let (v1, _, catalog) = focus("ver-unlisted-src");
+    let cup = zip(
+        &fresh("ver-unlisted-zip").join("Cup.zip"),
+        &[
+            ("Cup/modules/cup.lua", "\x1bLJ\x02compiled"),
+            ("Cup/modules/cup_data.lua", "-- plain text"),
+            ("Cup/modules/cup.dll", "MZ"),
+        ],
+    );
+    let (_, mut ws) = lab("ver-unlisted");
+    let m = import(&mut ws, &cup, known(&catalog)).unwrap();
+    assert_eq!(
+        m.notice(),
+        [
+            "not in the tested list: imported by its type (Lua), it may work",
+            "program file SiderAddons/modules/cup.dll: made for one game version, it can fail on \
+             another",
+            "compiled Lua SiderAddons/modules/cup.lua: made for one game version, it can fail on \
+             another",
+            "if the game does not start, disable cup and apply again",
+        ]
+    );
+    let m = import(&mut ws, &v1, known(&catalog)).unwrap();
+    assert!(m.notice().is_empty(), "{:?}", m.notice());
+}
+
+#[test]
 fn explicit_root_type_or_manifest_win_over_the_catalog() {
     let (v1, v2, catalog) = focus("ver-explicit-src");
     let given = v2.with_file_name("given.toml");

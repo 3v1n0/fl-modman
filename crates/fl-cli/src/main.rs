@@ -319,6 +319,7 @@ fn run(cli: Cli) -> Result<()> {
             for c in &m.conflicts {
                 println!("  ! {c} (e.g. {})", c.items[0]);
             }
+            m.notice().iter().for_each(|n| println!("  note: {n}"));
             if update.is_some() {
                 println!("The game is unchanged until you run `fl-modman apply --yes`.");
             }
