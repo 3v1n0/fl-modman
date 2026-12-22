@@ -81,7 +81,7 @@ impl Imported {
 }
 
 /// `text` without control characters and direction overrides, safe to print.
-fn printable(text: &str) -> String {
+pub fn printable(text: &str) -> String {
     let hidden =
         |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     text.chars().filter(|c| !hidden(*c)).collect()
@@ -633,11 +633,14 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         true => tied(&dest, &pkgs[&id]),
         false => Vec::new(),
     };
+    let clean = |names: Vec<String>| names.iter().map(|n| printable(n)).collect();
+    let (files, hidden, absent, map_teams) =
+        (clean(files), clean(hidden), clean(absent), clean(map_teams));
     Ok(Imported {
         tied,
         guessed,
         id,
-        root,
+        root: printable(&root),
         kind,
         files,
         hidden,

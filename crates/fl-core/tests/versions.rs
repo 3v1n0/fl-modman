@@ -150,6 +150,12 @@ fn an_unknown_archive_gets_a_note_with_its_version_tied_files_and_a_known_one_ge
             format!("SiderAddons/modules/hook.ASI: a program file, {tied}"),
         ]
     );
+    assert!(
+        m.files
+            .contains(&"SiderAddons/modules/a[2Kb.exe".to_string()),
+        "{:?}",
+        m.files
+    );
     let m = import(&mut ws, &v1, known(&catalog)).unwrap();
     assert!(m.notice().is_empty(), "{:?}", m.notice());
 }

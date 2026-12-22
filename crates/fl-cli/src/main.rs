@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use fl_core::catalog::Catalog;
 use fl_core::detect::OVERRIDES;
 use fl_core::error::input;
-use fl_core::import::{Options, import};
+use fl_core::import::{Options, import, printable};
 use fl_core::kinds::Kind;
 use fl_core::plan::{Plan, human_size};
 use fl_core::usage::{ModUsage, Usage};
@@ -322,7 +322,8 @@ fn run(cli: Cli) -> Result<()> {
                 .iter()
                 .for_each(|r| println!("  map_teams: {r}"));
             for c in &m.conflicts {
-                println!("  ! {c} (e.g. {})", c.items[0]);
+                let line = format!("  ! {c} (e.g. {})", c.items[0]);
+                println!("{}", printable(&line));
             }
             m.notice().iter().for_each(|n| println!("  note: {n}"));
             if m.guessed && !ws.state.disabled.contains(&m.id) {
