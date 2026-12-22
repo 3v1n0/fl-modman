@@ -118,31 +118,70 @@ fn an_unknown_archive_imports_as_without_a_catalog() {
     assert_eq!((seen[0].0, seen[0].1.as_str()), ("Lua", "Cams/modules"));
 }
 
+const GUESSED: &str = "fl-modman does not know this file: it guessed how to install it, so it may \
+                       or may not work";
+
 #[test]
-fn an_unlisted_mod_says_so_and_names_what_ties_it_to_a_game_version() {
-    let (v1, _, catalog) = focus("ver-unlisted-src");
+fn an_unknown_archive_gets_a_note_with_its_version_tied_files_and_a_known_one_gets_none() {
+    let (v1, _, catalog) = focus("ver-guessed-src");
     let cup = zip(
-        &fresh("ver-unlisted-zip").join("Cup.zip"),
+        &fresh("ver-guessed-zip").join("Cup.zip"),
         &[
             ("Cup/modules/cup.lua", "\x1bLJ\x02compiled"),
             ("Cup/modules/cup_data.lua", "-- plain text"),
             ("Cup/modules/cup.dll", "MZ"),
+            ("Cup/modules/cup.luac", "\x1bLua"),
+            ("Cup/modules/hook.ASI", "MZ"),
+            ("Cup/modules/a\x1b[2K\n\u{202e}b.exe", "MZ"),
+            ("Cup/modules/short.lua", "\x1b"),
         ],
     );
-    let (_, mut ws) = lab("ver-unlisted");
+    let tied = "often made for one game version; it can fail on another";
+    let (_, mut ws) = lab("ver-guessed");
     let m = import(&mut ws, &cup, known(&catalog)).unwrap();
     assert_eq!(
         m.notice(),
         [
-            "not in the tested list: imported by its type (Lua), it may work",
-            "program file SiderAddons/modules/cup.dll: made for one game version, it can fail on \
-             another",
-            "compiled Lua SiderAddons/modules/cup.lua: made for one game version, it can fail on \
-             another",
-            "if the game does not start, disable cup and apply again",
+            GUESSED.to_string(),
+            format!("SiderAddons/modules/a[2Kb.exe: a program file, {tied}"),
+            format!("SiderAddons/modules/cup.dll: a program file, {tied}"),
+            format!("SiderAddons/modules/cup.lua: a compiled Lua file, {tied}"),
+            format!("SiderAddons/modules/cup.luac: a compiled Lua file, {tied}"),
+            format!("SiderAddons/modules/hook.ASI: a program file, {tied}"),
         ]
     );
     let m = import(&mut ws, &v1, known(&catalog)).unwrap();
+    assert!(m.notice().is_empty(), "{:?}", m.notice());
+}
+
+#[test]
+fn a_given_manifest_gets_no_note_and_a_long_list_of_tied_files_is_cut() {
+    let names: Vec<String> = (0..12)
+        .map(|i| format!("Many/modules/m{i:02}.dll"))
+        .collect();
+    let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "MZ")).collect();
+    files.push(("Many/modules/many.lua", "-- text"));
+    let many = zip(&fresh("ver-many-zip").join("Many.zip"), &files);
+    let (_, mut ws) = lab("ver-many");
+    let notice = import(&mut ws, &many, Options::default()).unwrap().notice();
+    assert_eq!(notice.len(), 10, "{notice:?}");
+    assert_eq!(
+        (notice[0].as_str(), notice[9].as_str()),
+        (GUESSED, "4 more")
+    );
+
+    let toml = fresh("ver-many-toml").join("mod.toml");
+    fs::write(
+        &toml,
+        "lua_module = [\"many.lua\"]\n\n[[put]]\nfrom = \"modules/\"\nto = \"@modules/\"\n",
+    )
+    .unwrap();
+    let (_, mut ws) = lab("ver-many-given");
+    let given = Options {
+        manifest: Some(&toml),
+        ..Default::default()
+    };
+    let m = import(&mut ws, &many, given).unwrap();
     assert!(m.notice().is_empty(), "{:?}", m.notice());
 }
 

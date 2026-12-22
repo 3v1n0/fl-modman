@@ -320,6 +320,11 @@ fn run(cli: Cli) -> Result<()> {
                 println!("  ! {c} (e.g. {})", c.items[0]);
             }
             m.notice().iter().for_each(|n| println!("  note: {n}"));
+            if m.guessed && !ws.state.disabled.contains(&m.id) {
+                println!("  note: if the game then does not start, switch the mod off with:");
+                println!("{}", command(false, &["disable", &m.id]));
+                println!("{}", command(false, &["apply", "--yes"]));
+            }
             if update.is_some() {
                 println!("The game is unchanged until you run `fl-modman apply --yes`.");
             }

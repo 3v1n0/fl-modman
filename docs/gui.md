@@ -74,7 +74,7 @@ installed (base)" card opens with A, one row per item).
 2. **My mods**: the ordered list (the lower mod wins) as rows with ON/OFF, type and file count, move mode / drag,
    ⚠ "X overrides N file(s) of Y" badges, the collapsed "Already installed (base)" card, and **Apply changes** → plan summary → confirm → apply. An interrupted generation shows Finish / Roll
    back; drift shows the changed files with Accept as new base / Restore.
-3. **Add mod**: browse to a zip/7z/rar or folder → import → preview (type, root, files, conflicts) → Keep or
+3. **Add mod**: browse to a zip/7z/rar or folder → import → preview (type, root, files, conflicts, and a ⚠ line when the install was guessed or a ✓ when the catalog knows the file) → Keep or
    Discard. An archive the built-in catalog knows is imported with its release's manifest and the preview names it
    (row "Mod": name and version); a version that is already installed, or another version of a mod that is on,
    stays in the browser with the reason on the banner (switch the old one off in My mods, then add the file again). Keep stays on Add mod in the same folder with "Added <id>."; the picker's folder is kept for the next start

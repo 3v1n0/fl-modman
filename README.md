@@ -195,6 +195,10 @@ of a known mod that is on ("This may be a newer …"). After `--update` the old 
 workspace, switched off, so `rollback` to a generation that used it still works.
 `remove --disabled` deletes it, and after that those generations can no longer be rolled back to.
 
+A file fl-modman does not know is still installed, by its detected type, with a `note:` that says
+the install was guessed. The note names the files that often depend on the game version (program
+files, compiled Lua) and prints the two commands that switch the mod off if the game stops starting.
+
 Mods you installed by hand before `init` stay in place, but fl-modman does not manage them.
 Re-import them to manage them.
 

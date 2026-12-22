@@ -187,11 +187,16 @@ stadium manifest is an error. `--manifest` copies the given `mod.toml` instead o
 the payload as staged (every `put.from` matches a file; a folder of loose files is staged under `game/`), and when a `from` matches nothing the error lists the staged top folders. The mod is built in `staging/` and moved to `mods/` only once its
 `mod.toml` loads; it is enabled at the bottom of the list.
 
-**A mod nobody tested.** When neither the catalog nor a given `mod.toml` says how a mod installs, import installs it
-by its detected type and says so: `Imported::notice` returns the lines the CLI prints as `note:` and the GUI shows in
-the preview. It names each program file (`.dll`, `.exe`) and each compiled Lua module (first bytes `1B 4C`) in the
-package, since those are built for one game EXE and can fail on another, and ends with how to step back (disable the
-mod and apply again). A known archive or a given manifest gets no note. Nothing is stored for it.
+**A file fl-modman does not know.** When neither the catalog nor a given `mod.toml` says how a mod installs, import
+installs it by its detected type and says the install was guessed: `Imported::notice` returns the lines the CLI
+prints as `note:` and the GUI shows in the preview. It labels each program file (`.dll`, `.exe`, `.asi`) and each
+compiled Lua file (first bytes `1B 4C`, whatever its name) in the package, at most eight, since those are often
+built for one game version and can fail on another. The labels are hints, not a guarantee: plain Lua can load code
+from any file. Each front end then says how to step back in its own words: the CLI prints the `disable` and `apply`
+commands when the mod is on, the GUI names the switch and the button. File names are printed without control
+characters or direction overrides. A known archive or a given manifest gets no note; an archive the catalog knows
+still gets one when `--root` or `--type` overrides its recipe, because the install is then a guess. The note is not
+saved: it shows only at import.
 
 **Mod versions.** Version 1 and version 2 of a mod are two mods to the engine: each import is its own immutable
 `mods/<id>/` with its own `mod.toml`, so a generation made with version 1 keeps rolling back to it. Three things

@@ -60,48 +60,52 @@ pub struct Imported {
     pub conflicts: Vec<Conflict>,
     /// The catalog release the archive was recognised as.
     pub release: Option<Release>,
-    /// Files of a mod the catalog does not know that tie it to one game version.
-    pub signs: Vec<String>,
-    /// Neither the catalog nor a given `mod.toml` says how this mod installs.
-    pub unlisted: bool,
+    /// Files that tie a guessed mod to one game version, labelled for the player.
+    pub tied: Vec<String>,
+    /// The install was guessed: no catalog release and no given `mod.toml`.
+    pub guessed: bool,
 }
 
 impl Imported {
-    /// What to tell the player about a mod nobody tested; empty for a known one.
+    /// Lines for the player when the install was guessed; empty otherwise.
     pub fn notice(&self) -> Vec<String> {
-        if !self.unlisted {
+        if !self.guessed {
             return Vec::new();
         }
-        let kind = self.kind.describe();
-        let mut out = vec![format!(
-            "not in the tested list: imported by its type ({kind}), it may work"
-        )];
-        let tied = |s: &String| format!("{s}: made for one game version, it can fail on another");
-        out.extend(self.signs.iter().map(tied));
-        let id = &self.id;
-        out.push(format!(
-            "if the game does not start, disable {id} and apply again"
-        ));
+        let head = "fl-modman does not know this file: it guessed how to install it, so it may or \
+                    may not work";
+        let mut out = vec![head.to_string()];
+        out.extend(cap(self.tied.clone()));
         out
     }
 }
 
-/// Program files and compiled Lua among a package's files, by tree path.
-fn signs(dir: &Path, pkg: &Package) -> Vec<String> {
-    let sign = |(path, put): (&String, &PutFile)| {
-        let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+/// `text` without control characters and direction overrides, safe to print.
+fn printable(text: &str) -> String {
+    let hidden =
+        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.chars().filter(|c| !hidden(*c)).collect()
+}
+
+/// A label for each program file and compiled Lua file of a package.
+fn tied(dir: &Path, pkg: &Package) -> Vec<String> {
+    let kind = |(path, put): (&String, &PutFile)| {
+        let program =
+            ["dll", "exe", "asi"].contains(&ext(path.trim_end_matches(['.', ' '])).as_str());
         let mut head = [0u8; 2];
-        match ext.as_str() {
-            "dll" | "exe" => Some(format!("program file {path}")),
-            "lua" => {
-                let read =
-                    fs::File::open(dir.join(&put.source)).and_then(|mut f| f.read(&mut head));
-                (read.ok() == Some(2) && head == *b"\x1bL").then(|| format!("compiled Lua {path}"))
-            }
-            _ => None,
-        }
+        let file = fs::File::open(dir.join(&put.source));
+        let lua = file.and_then(|mut f| f.read_exact(&mut head)).is_ok() && head == *b"\x1bL";
+        let what = match (program, lua) {
+            (true, _) => "a program file",
+            (false, true) => "a compiled Lua file",
+            (false, false) => return None,
+        };
+        let path = printable(path);
+        Some(format!(
+            "{path}: {what}, often made for one game version; it can fail on another"
+        ))
     };
-    pkg.puts.iter().filter_map(sign).collect()
+    pkg.puts.iter().filter_map(kind).collect()
 }
 
 /// The entries of `dir` that matter for detection.
@@ -624,14 +628,14 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         .iter()
         .cloned()
         .partition(|p| base.files.contains_key(p));
-    let unlisted = known.is_none() && opt.manifest.is_none();
-    let signs = match unlisted {
-        true => signs(&dest, &pkgs[&id]),
+    let guessed = known.is_none() && opt.manifest.is_none();
+    let tied = match guessed {
+        true => tied(&dest, &pkgs[&id]),
         false => Vec::new(),
     };
     Ok(Imported {
-        signs,
-        unlisted,
+        tied,
+        guessed,
         id,
         root,
         kind,

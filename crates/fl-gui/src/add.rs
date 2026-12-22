@@ -135,8 +135,13 @@ fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
             if let Some((first, rest)) = notice.split_first() {
                 ui.label(head(format!("⚠ {first}"), ui::WARNING));
                 rest.iter().for_each(|n| ui::badge(ui, n));
+                let id = &m.id;
+                ui.weak(format!(
+                    "If the game does not start: switch {id} off in My mods, then press Apply \
+                     changes."
+                ));
             } else if m.release.is_some() {
-                ui.label(head("✓ In the tested list".into(), ui::ON));
+                ui.label(head("✓ fl-modman knows this file".into(), ui::ON));
             }
             ui.weak("Enabled at the bottom of the list (it wins).");
         });
