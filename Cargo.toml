@@ -23,7 +23,7 @@ toml = "=1.1.8"
 fl-core = { path = "crates/fl-core" }
 rars = { version = "=0.13.4", default-features = false, features = ["encryption"] }
 sevenz-rust2 = { version = "=0.24.2", default-features = false, features = ["bzip2", "deflate", "ppmd", "util"] }
-zip = { version = "=9.2.2", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma"] }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma"] }
 
 [profile.release]
 strip = true

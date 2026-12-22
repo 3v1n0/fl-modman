@@ -159,6 +159,25 @@ fn an_unknown_archive_gets_a_note_with_its_version_tied_files_and_a_known_one_ge
     assert!(m.notice().is_empty(), "{:?}", m.notice());
 }
 
+// On Windows, zip 9.2.2 panicked when byte 3 of a name fell inside a letter.
+#[test]
+fn a_zip_with_an_accented_letter_at_the_third_byte_imports() {
+    let files = [
+        ("Niño Pack/modules/niño.lua", "-- text"),
+        ("Niño Pack/modules/grêmio.bin", "x"),
+    ];
+    let pack = zip(&fresh("ver-accent-zip").join("Niño Pack.zip"), &files);
+    let (_, mut ws) = lab("ver-accent");
+    let m = import(&mut ws, &pack, Options::default()).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/modules/grêmio.bin",
+            "SiderAddons/modules/niño.lua"
+        ]
+    );
+}
+
 // Windows refuses such a name at extraction, so there is nothing to print there.
 #[cfg(unix)]
 #[test]
