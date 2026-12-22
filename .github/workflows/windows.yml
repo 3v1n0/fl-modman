@@ -16,6 +16,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust 1.96
         run: rustup toolchain install 1.96.0 --profile minimal && rustup default 1.96.0
+      - name: The tag is v + the Cargo version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $version = (cargo pkgid -p fl-gui) -replace '.*[#@]', ''
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            Write-Host "::error::the tag is $env:GITHUB_REF_NAME but the Cargo version is $version; the tag must be v$version"
+            exit 1
+          }
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
       - name: Build
