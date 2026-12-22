@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui::Ui;
 use fl_core::Error;
+use fl_core::catalog::Catalog;
 use fl_core::codec::map_teams::{MapTeams, Team};
 use fl_core::error::input;
 use fl_core::import::{Imported, Options, import};
@@ -86,6 +87,7 @@ fn start(app: &mut App, team: Option<String>) {
         let opt = Options {
             team,
             roots,
+            catalog: Some(&Catalog::builtin),
             ..Default::default()
         };
         let m = import(ws, &src, opt).map_err(|e| short_error(e, &src))?;
@@ -119,7 +121,10 @@ fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
     split.body(ui, |ui| {
         ui::card(ui, "Preview", |ui| {
             let (n, kind) = (m.files.len().to_string(), format!("{:?}", m.kind));
-            for (k, v) in [("Type", &kind), ("Root", &m.root), ("Files", &n)] {
+            let known = m.release.as_ref();
+            let known = known.map(|r| format!("{} {}", r.name, r.version));
+            let known = known.iter().map(|k| ("Mod", k));
+            for (k, v) in known.chain([("Type", &kind), ("Root", &m.root), ("Files", &n)]) {
                 Row::new(k, v).show(ui, |_| {});
             }
             Row::new("Conflicts", conflicts.len().to_string()).show(ui, |_| {});

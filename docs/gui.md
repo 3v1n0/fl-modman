@@ -75,7 +75,9 @@ installed (base)" card opens with A, one row per item).
    ⚠ "X overrides N file(s) of Y" badges, the collapsed "Already installed (base)" card, and **Apply changes** → plan summary → confirm → apply. An interrupted generation shows Finish / Roll
    back; drift shows the changed files with Accept as new base / Restore.
 3. **Add mod**: browse to a zip/7z/rar or folder → import → preview (type, root, files, conflicts) → Keep or
-   Discard. Keep stays on Add mod in the same folder with "Added <id>."; the picker's folder is kept for the next start
+   Discard. An archive the built-in catalog knows is imported with its release's manifest and the preview names it
+   (row "Mod": name and version); a version that is already installed, or another version of a mod that is on,
+   stays in the browser with the reason on the banner (switch the old one off in My mods, then add the file again). Keep stays on Add mod in the same folder with "Added <id>."; the picker's folder is kept for the next start
    in `$XDG_CONFIG_HOME/fl-modman/add-folder` (`%APPDATA%` on Windows), Downloads or home when it is gone. Ambiguous roots are picked from a list; when they are of different kinds and none holds
    another (a livecpk folder and a Lua module), "Both (one mod)" comes first and imports them together; a stadium asks its team from a list by name
    ("Inter (119) - Giuseppe Meazza", from the comments of the base `map_teams.txt` rows, sorted by name), or "Type a
