@@ -87,10 +87,12 @@ has no `settings.dat` until the game's Settings.exe runs once (or a match is sta
 shows the rendering options.
 
 **Updates.** At start fl-modman asks GitHub for the latest release (5 seconds at most, in the background; switch it
-off in Game settings > Updates). When a newer one is available, it asks "A new version is available": **Update now**
-downloads it from GitHub, checks it and puts it in place of this one; if anything fails, nothing changes. Then
-**Restart now**. Your mods, workspace and game are not touched. A copy built from source cannot update itself: it
-shows a banner with the releases page instead.
+off in Game settings > Updates). When a newer one is available, it asks "A new version is available", once per
+version: **Update now** downloads it from GitHub (about 12 MB; B cancels), checks it and puts it in place of this
+one; if anything fails, nothing changes. Then **Restart now**. **Later** leaves it for Game settings > Updates, where
+**Update now** and **Check now** stay. Your mods, workspace and game are not touched. A copy that cannot update
+itself (built from source, renamed, run straight from the zip) or a release it cannot install shows the releases
+page instead.
 
 ## Storage
 
@@ -172,6 +174,7 @@ fl-modman check --full                    # read every game file (slow)
 
 fl-modman update                          # this version and the latest release
 fl-modman update --yes                    # download, check and install a newer one
+fl-modman update --tag v0.5.0 --yes       # install exactly that release (to go back, or to try a pre-release)
 ```
 
 Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]` (or the team name as in
@@ -182,9 +185,10 @@ All commands: `fl-modman --help` and [docs/engine.md](docs/engine.md).
 Mods you installed by hand before `init` stay in place, but fl-modman does not manage them.
 Re-import them to manage them.
 
-`update --yes` replaces the AppImage (`./fl-modman.AppImage cli update --yes`) or, on Windows, `fl-modman.exe` and
-`fl-modman-gui.exe` in their folder. It needs `curl` (Windows 10 and later have it). A build from source does not
-update itself.
+`update --yes` replaces the AppImage (`./fl-modman.AppImage cli update --yes`; the file keeps its name) or, on
+Windows, `fl-modman.exe` and `fl-modman-gui.exe` in their folder. It needs `curl` (Windows 10 and later have it).
+A build from source does not update itself, nor does a renamed exe or one run straight from the zip: `update` says
+why. `update --tag vX.Y.Z --yes` installs that release whatever its age.
 
 ## FAQ
 
@@ -236,8 +240,23 @@ placed (`fl-modman restore`).
 <summary><b>Does it send anything over the internet?</b></summary>
 
 No telemetry. The only network traffic is the update check: one request to the GitHub API for the latest release,
-at start (switch it off in Game settings > Updates) or when you run `fl-modman update`, plus the download when you
-choose to update. Nothing about you, your mods or your game is sent.
+at start or when you press **Check now** or run `fl-modman update`, plus the download when you choose to update.
+Nothing about you, your mods or your game is sent; GitHub sees your IP address, like any website you open.
+
+To turn the check off: Game settings > Updates > "Check for new versions at start". To have it off before the
+first start, create a text file named `update-check` containing `off` in fl-modman's own folder:
+`%APPDATA%\fl-modman\` on Windows, `~/.config/fl-modman/` on Linux and the Steam Deck. fl-modman works the same
+offline; only the update check and the update need the internet.
+</details>
+
+<details>
+<summary><b>How do updates work? Does the AppImage change its name?</b></summary>
+
+**Update now** downloads the new version from this project's GitHub releases, checks it against the release's
+SHA-256 and only then replaces the program; if anything fails, nothing changes, and your mods, workspace and game
+are never touched. The AppImage keeps the file name it has on your disk (a shortcut or a Steam entry keeps
+working), whatever version it holds; on Windows the two exes are replaced in their folder. If a release cannot be
+installed by your copy, fl-modman shows the releases page so you can download it by hand.
 </details>
 
 <details>
@@ -315,7 +334,9 @@ Before a change is done: `cargo fmt --all`, `cargo clippy --workspace --all-targ
 or message updates `--help`, this README and [docs/engine.md](docs/engine.md). Commits follow Conventional Commits.
 
 Never put personal data in the repo, in screenshots or in a build: no e-mail, account names, home folders or Steam
-IDs. Release builds use `scripts/build-appimage.sh`, which strips local paths from the binaries.
+IDs. Release builds use `scripts/build-appimage.sh`, which strips local paths from the binaries. Before publishing,
+`scripts/release.sh <version>` checks the tag and the four release files and prints the one `gh release create`
+command to run; the rules every release keeps are in [docs/engine.md](docs/engine.md) ("Release contract").
 
 ## Build from source
 
