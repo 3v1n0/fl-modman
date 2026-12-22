@@ -401,16 +401,25 @@ fn focus_zip(dir: &Path, n: u8, extra: &[&str]) -> (PathBuf, String) {
     (path, entry)
 }
 
-#[test]
-fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() {
-    let root = fresh("cli-versions");
+/// The game fixture and an initialised workspace under `root`; returns the workspace path.
+fn versions_lab(root: &Path) -> String {
     let game = root.join("Games/FL27");
     copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fl27-game"),
         &game,
     );
+    assert!(fl(root, &["init", game.to_str().unwrap()]).0);
+    root.join("Games/fl-modman").to_str().unwrap().to_string()
+}
+
+#[test]
+fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() {
+    let root = fresh("cli-versions");
+    let game = root.join("Games/FL27");
+    let ws = versions_lab(&root);
     let (v1, one) = focus_zip(&root, 1, &[]);
     let (v2, two) = focus_zip(&root, 2, &["content/focus/focus.dll"]);
+    let (v3, _) = focus_zip(&root, 3, &["modules/FocusHud.lua"]);
     let catalog = root.join("catalog");
     let lua = "name = \"Focus\"\nlua_module = [\"Focus.lua\"]\n\n\
                [[put]]\nfrom = \"game/modules/\"\nto = \"@modules/\"\n";
@@ -419,42 +428,65 @@ fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() 
     fs::write(catalog.join("focus/releases.toml"), one + &two).unwrap();
     fs::write(catalog.join("focus/mod-1.toml"), lua).unwrap();
     fs::write(catalog.join("focus/mod-2.toml"), format!("{lua}{dll}")).unwrap();
-    let ws_dir = root.join("Games/fl-modman");
-    let (ws, v1, v2) = (
-        ws_dir.to_str().unwrap(),
+    let (ws, v1, v2, v3) = (
+        ws.as_str(),
         v1.to_str().unwrap(),
         v2.to_str().unwrap(),
+        v3.to_str().unwrap(),
     );
-    assert!(fl(&root, &["init", game.to_str().unwrap()]).0);
     let known = |args: &[&str]| fl_with(&root, Some(&catalog), &[&["-w", ws][..], args].concat());
 
     let (ok, out) = known(&["import", v1]);
     assert!(
-        ok && out.starts_with("recognised: Focus 1.0 (catalog)\n")
+        ok && out.starts_with("This is Focus 1.0: fl-modman knows this file.\n")
             && out.contains(
                 "imported focus-v1 (Loose, root Focus_v1/SiderAddons): 2 file(s), enabled last"
-            ),
+            )
+            && !out.contains("apply"),
+        "{out}"
+    );
+    // The same file again: said, and not a failure.
+    let (ok, out) = known(&["import", v1]);
+    assert!(
+        ok && out.starts_with("Focus 1.0 is already installed (focus-v1). Nothing to do.\n"),
         "{out}"
     );
     assert!(known(&["apply", "--yes"]).0);
-    // The next version while the old one is on: refused, naming the command to run.
+    // The next version while the old one is on: refused, with the command on its own line.
     let (ok, out) = known(&["import", v2]);
-    let cmd = format!("`fl-modman import \"{v2}\" --update focus-v1`");
-    assert!(
-        !ok && out.contains("Focus 1.0 is already in the list as focus-v1") && out.contains(&cmd),
-        "{out}"
+    let refused = format!(
+        "You have Focus 1.0 (focus-v1). This file is Focus 2.0.\n\
+         To replace it with Focus 2.0, run:\n  \
+         fl-modman -w '{ws}' import '{v2}' --update focus-v1\n"
     );
+    assert!(!ok && out.contains(&refused), "{out}");
     let (ok, out) = known(&["import", v2, "--update", "focus-v1"]);
     assert!(
-        ok && out.starts_with("recognised: Focus 2.0 (catalog)\n")
-            && out.contains("3 file(s), enabled in place of focus-v1 (now disabled)")
-            && out.contains("+ SiderAddons/content/focus/focus.dll"),
+        ok && out.starts_with("This is Focus 2.0: fl-modman knows this file.\n")
+            && out.contains(
+                "3 file(s), enabled in place of focus-v1 (now disabled): replaces 1.0 with 2.0"
+            )
+            && out.contains("+ SiderAddons/content/focus/focus.dll")
+            && out.contains("The game is unchanged until you run `fl-modman apply --yes`.\n"),
         "{out}"
     );
+    // `list` is as in every release; the versions are asked for.
+    assert_eq!(known(&["list"]).1, "  0  [x] focus-v2\n  1  [ ] focus-v1\n");
     assert_eq!(
-        known(&["list"]).1,
+        known(&["list", "--versions"]).1,
         "  0  [x] focus-v2  2.0\n  1  [ ] focus-v1  1.0\n"
     );
+    // A version the catalog does not list, with the files of the mod that is on.
+    let (ok, out) = known(&["import", v3]);
+    let refused = format!(
+        "This may be a newer Focus that fl-modman does not know yet: it has the same name or \
+         files as Focus 2.0 (focus-v2), which you have.\n\
+         To replace Focus 2.0 with this file, run:\n  \
+         fl-modman -w '{ws}' import '{v3}' --update focus-v2\n\
+         If it is a different mod, switch focus-v2 off, import this file, and switch focus-v2 \
+         on again.\n"
+    );
+    assert!(!ok && out.contains(&refused), "{out}");
     assert!(known(&["apply", "--yes"]).0);
     let placed = game.join("SiderAddons/content/focus/focus.dll");
     assert!(placed.is_file());
@@ -465,8 +497,25 @@ fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() 
         "modules/Focus.lua 1"
     );
     assert_eq!(
-        known(&["list"]).1,
+        known(&["list", "--versions"]).1,
         "  0  [x] focus-v1  1.0\n  1  [ ] focus-v2  2.0\n"
+    );
+    // The file of a version that is in the list, switched off, while no version is on.
+    assert!(known(&["disable", "focus-v1"]).0);
+    let (ok, out) = known(&["import", v2]);
+    let refused = format!(
+        "Focus 2.0 is already in your list, switched off (focus-v2).\n\
+         To switch it on, run:\n  fl-modman -w '{ws}' enable focus-v2\n"
+    );
+    assert!(!ok && out.contains(&refused), "{out}");
+    assert!(known(&["enable", "focus-v1"]).0);
+    // A release may replace itself; its id is taken, so the copy gets the next one.
+    let (ok, out) = known(&["import", v1, "--update", "focus-v1"]);
+    assert!(ok, "{out}");
+    let (ok, out) = known(&["import", v1]);
+    assert!(
+        ok && out.contains("Focus 1.0 is already installed (focus-v1-2). Nothing to do."),
+        "{out}"
     );
 
     // The built-in catalog does not know this archive: imported by detection, as before.
@@ -474,9 +523,70 @@ fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() 
     fs::copy(v2, &other).unwrap();
     let (ok, out) = fl(&root, &["-w", ws, "import", other.to_str().unwrap()]);
     assert!(
-        !ok && out.contains("cannot tell the mod root") && !out.contains("recognised"),
+        !ok && out.contains("cannot tell the mod root") && !out.contains("This is"),
         "{out}"
     );
     let (ok, out) = fl(&root, &["import", "--help"]);
-    assert!(ok && out.contains("--update <ID>"), "{out}");
+    assert!(
+        ok && out.contains("--update <ID>") && !out.contains("SHA"),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_printed_update_command_is_safe_to_paste_and_does_the_update() {
+    let root = fresh("cli-versions-paste");
+    let ws = versions_lab(&root);
+    let (v1, one) = focus_zip(&root, 1, &[]);
+    let (v2, two) = focus_zip(&root, 2, &[]);
+    let catalog = root.join("catalog");
+    let lua = "name = \"Focus\"\n[[put]]\nfrom = \"game/modules/\"\nto = \"@modules/\"\n";
+    fs::create_dir_all(catalog.join("focus")).unwrap();
+    fs::write(catalog.join("focus/releases.toml"), one + &two).unwrap();
+    fs::write(catalog.join("focus/mod-1.toml"), lua).unwrap();
+    fs::write(catalog.join("focus/mod-2.toml"), lua).unwrap();
+    // A file name that would run a command inside double quotes, and ends a single-quoted word.
+    let evil = root.join("It's $(touch pwned) `touch pwned`.zip");
+    fs::rename(&v2, &evil).unwrap();
+    let known = |args: &[&str]| fl_with(&root, Some(&catalog), &[&["-w", &ws][..], args].concat());
+    assert!(known(&["import", v1.to_str().unwrap()]).0);
+    let (ok, out) = known(&["import", evil.to_str().unwrap()]);
+    let line = out.lines().find(|l| l.starts_with("  fl-modman ")).unwrap();
+    assert!(
+        !ok && line.contains(r"/It'\''s $(touch pwned) `touch pwned`.zip' --update"),
+        "{out}"
+    );
+    let pasted = line.replacen("fl-modman", env!("CARGO_BIN_EXE_fl-modman"), 1);
+    let sh = Command::new("sh")
+        .args(["-c", &pasted])
+        .current_dir(&root)
+        .env("FL_MODMAN_CATALOG", &catalog)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&sh.stdout);
+    assert!(
+        sh.status.success() && out.contains("replaces 1.0 with 2.0"),
+        "{out}"
+    );
+    assert!(!root.join("pwned").exists());
+}
+
+#[test]
+fn the_catalog_is_not_read_when_the_options_say_how_to_import() {
+    let root = fresh("cli-versions-lazy");
+    let ws = versions_lab(&root);
+    let (v1, _) = focus_zip(&root, 1, &[]);
+    let (missing, v1) = (root.join("no-catalog"), v1.to_str().unwrap());
+    let import = |more: &[&str]| {
+        let args = [&["-w", &ws, "import", v1][..], more].concat();
+        fl_with(&root, Some(&missing), &args)
+    };
+    let (ok, out) = import(&[]);
+    assert!(
+        !ok && out.contains("FL_MODMAN_CATALOG") && out.contains("no-catalog"),
+        "{out}"
+    );
+    let (ok, out) = import(&["--root", "Focus_v1/SiderAddons/modules", "--type", "lua"]);
+    assert!(ok && out.starts_with("imported focus-v1 (Lua,"), "{out}");
 }

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use common::*;
 use fl_core::catalog::Catalog;
 use fl_core::import::{Options, import};
-use fl_core::sha256_file;
+use fl_core::{Error, Result, sha256_file};
 
 const V1: [(&str, &str); 3] = [
     ("Focus_v1/SiderAddons/modules/Focus.lua", "lua one"),
@@ -49,8 +49,8 @@ fn release(version: &str, archive: &Path, manifest: &str) -> String {
     )
 }
 
-/// Two archives of one mod with different layouts, and a catalog that knows both.
-fn focus(name: &str) -> (PathBuf, PathBuf, Catalog) {
+/// Two archives of one mod with different layouts, and the loader of a catalog that knows both.
+fn focus(name: &str) -> (PathBuf, PathBuf, impl Fn() -> Result<Catalog>) {
     let src = fresh(name);
     let (v1, v2) = (
         zip(&src.join("Focus_v1.zip"), &V1),
@@ -65,11 +65,10 @@ fn focus(name: &str) -> (PathBuf, PathBuf, Catalog) {
             ("mod.toml", &format!("{MOD_1}\n{MOD_2}")),
         ],
     );
-    let catalog = Catalog::load(&src.join("catalog")).unwrap();
-    (v1, v2, catalog)
+    (v1, v2, move || Catalog::load(&src.join("catalog")))
 }
 
-fn known(catalog: &Catalog) -> Options<'_> {
+fn known(catalog: &dyn Fn() -> Result<Catalog>) -> Options<'_> {
     Options {
         catalog: Some(catalog),
         ..Default::default()
@@ -171,15 +170,20 @@ fn two_releases_with_different_layouts_each_get_their_manifest() {
     let one = ws.manifest("focus-v1").unwrap();
     assert_eq!((one.version.as_deref(), one.put.len()), (Some("1.0"), 1));
 
-    // The newer release while the older one is on: refused, with the command that updates it.
+    // The newer release while the older one is on: refused, saying which is which.
     let err = import(&mut ws, &v2, known(&catalog)).err().unwrap();
-    let err = err.to_string();
-    assert!(
-        err.contains("Focus 1.0 is already in the list as focus-v1"),
-        "{err}"
+    assert_eq!(
+        err.to_string(),
+        "You have Focus 1.0 (focus-v1). This file is Focus 2.0. To replace it, switch focus-v1 \
+         off and add this file again."
     );
-    let cmd = format!("fl-modman import \"{}\" --update focus-v1`", v2.display());
-    assert!(err.contains(&cmd), "{err}");
+    let Error::OtherVersion { have, new, id, .. } = err else {
+        panic!("{err}")
+    };
+    assert_eq!(
+        (have, new, id),
+        ("1.0".into(), "2.0".into(), "focus-v1".into())
+    );
     assert_eq!(ws.state.mods, ["focus-v1"]);
     assert!(!ws.dir.join("mods/focus-v2").exists());
 
@@ -382,4 +386,167 @@ fn a_symbolic_link_in_the_catalog_is_refused() {
         let err = Catalog::load(&catalog).err().unwrap().to_string();
         assert!(err.contains("the catalog takes no symbolic links"), "{err}");
     }
+}
+
+#[test]
+fn the_same_archive_twice_is_already_installed_and_changes_nothing() {
+    let (v1, _, catalog) = focus("ver-twice-src");
+    let (_, mut ws) = lab("ver-twice");
+    import(&mut ws, &v1, known(&catalog)).unwrap();
+    // Under another file name it is still the same release.
+    let copy = v1.with_file_name("Again.zip");
+    fs::copy(&v1, &copy).unwrap();
+    let state = fs::read_to_string(ws.dir.join("state.toml")).unwrap();
+    for src in [&v1, &copy] {
+        let err = import(&mut ws, src, known(&catalog)).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "Focus 1.0 is already installed (focus-v1). Nothing to do."
+        );
+        assert!(matches!(err, Error::AlreadyInstalled { on: true, .. }));
+    }
+    ws.state.disabled.insert("focus-v1".into());
+    let err = import(&mut ws, &copy, known(&catalog)).err().unwrap();
+    assert_eq!(
+        err.to_string(),
+        "Focus 1.0 is already in your list, switched off (focus-v1). Switch it on instead of \
+         importing it again."
+    );
+    ws.state.disabled.clear();
+    assert_eq!(ws.state.mods, ["focus-v1"]);
+    assert!(!ws.dir.join("mods/again").exists());
+    assert_eq!(
+        fs::read_to_string(ws.dir.join("state.toml")).unwrap(),
+        state
+    );
+}
+
+/// A third version the catalog does not list: the old files and one more.
+fn unknown_version(dir: &Path) -> PathBuf {
+    let files = [
+        ("Focus_v3/SiderAddons/modules/Focus.lua", "lua three"),
+        ("Focus_v3/SiderAddons/modules/Focus.ini", "ini three"),
+        ("Focus_v3/SiderAddons/modules/FocusHud.lua", "hud three"),
+    ];
+    zip(&dir.join("Focus_v3.zip"), &files)
+}
+
+#[test]
+fn an_unknown_archive_with_the_files_of_a_known_mod_is_not_added_beside_it() {
+    let (v1, _, catalog) = focus("ver-alike-src");
+    let (_, mut ws) = lab("ver-alike");
+    let (faces, _) = sources(&fresh("ver-alike-mods"));
+    import(&mut ws, &v1, known(&catalog)).unwrap();
+    let v3 = unknown_version(&fresh("ver-alike-zip"));
+    let explicit = Options {
+        roots: &["Focus_v3/SiderAddons/modules"],
+        ..known(&catalog)
+    };
+    for opt in [known(&catalog), explicit] {
+        let err = import(&mut ws, &v3, opt).err().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "This may be a newer Focus that fl-modman does not know yet: it has the same name or \
+             files as Focus 1.0 (focus-v1), which you have. To replace it, switch focus-v1 off and add \
+             this file again."
+        );
+        assert!(matches!(err, Error::MaybeNewer { .. }));
+        assert_eq!(ws.state.mods, ["focus-v1"]);
+        assert!(!ws.dir.join("mods/focus-v3").exists());
+    }
+    // A mod with other files is added as always.
+    import(&mut ws, &faces, known(&catalog)).unwrap();
+    // `update` is the answer the message gives.
+    let update = Options {
+        update: Some("focus-v1"),
+        ..known(&catalog)
+    };
+    let m = import(&mut ws, &v3, update).unwrap();
+    assert!(m.release.is_none());
+    assert_eq!(ws.enabled(), ["focus-v3", "faces"]);
+    // With the known mod off, nothing looks alike.
+    let again = v3.with_file_name("Focus_v4.zip");
+    fs::copy(&v3, &again).unwrap();
+    ws.state.disabled.insert("focus-v3".into());
+    import(&mut ws, &again, known(&catalog)).unwrap();
+    assert_eq!(ws.enabled(), ["faces", "focus-v4"]);
+}
+
+#[test]
+fn update_refuses_another_catalog_mod_and_says_a_downgrade_plainly() {
+    let (v1, v2, _) = focus("ver-cross-src");
+    let dir = v1.parent().unwrap().to_path_buf();
+    let cams = [("Cams/modules/Cam.lua", "x"), ("Cams/modules/Cam.ini", "y")];
+    let cams = zip(&dir.join("Cams.zip"), &cams);
+    let sha = sha256_file(&cams).unwrap();
+    let entry =
+        format!("[[release]]\nversion = \"5\"\narchive = \"Cams.zip\"\nsha256 = \"{sha}\"\n");
+    let manifest = "name = \"Cams\"\nlua_module = [\"Cam.lua\"]\n\n\
+                    [[put]]\nfrom = \"modules/\"\nto = \"@modules/\"\n";
+    write_files(
+        &dir.join("catalog/cams"),
+        &[("releases.toml", entry.as_str()), ("mod.toml", manifest)],
+    );
+    let catalog = move || Catalog::load(&dir.join("catalog"));
+    let (_, mut ws) = lab("ver-cross");
+    import(&mut ws, &v2, known(&catalog)).unwrap();
+    let onto = |id| Options {
+        update: Some(id),
+        ..known(&catalog)
+    };
+    let err = import(&mut ws, &cams, onto("focus-v2")).err().unwrap();
+    assert_eq!(
+        err.to_string(),
+        "focus-v2 is Focus, and this file is Cams 5: --update replaces a mod with another \
+         version of the same mod"
+    );
+    assert_eq!(ws.state.mods, ["focus-v2"]);
+    // An older release may replace a newer one: the versions are there for the caller to say.
+    let m = import(&mut ws, &v1, onto("focus-v2")).unwrap();
+    assert_eq!(m.release.unwrap().version, "1.0");
+    assert_eq!(ws.manifest("focus-v2").unwrap().version.unwrap(), "2.0");
+    assert_eq!(ws.enabled(), ["focus-v1"]);
+    // With a type given the catalog is not asked, and the update still takes the place.
+    let typed = Options {
+        kind: Some("lua".parse().unwrap()),
+        ..onto("focus-v1")
+    };
+    let m = import(&mut ws, &cams, typed).unwrap();
+    assert!(m.release.is_none() && m.kind.describe() == "Lua");
+    assert_eq!(ws.state.mods, ["cams", "focus-v1", "focus-v2"]);
+    assert_eq!(ws.enabled(), ["cams"]);
+}
+
+#[test]
+fn the_catalog_is_loaded_only_when_the_import_can_use_it() {
+    let (v1, v2, catalog) = focus("ver-lazy-src");
+    let loads = std::cell::Cell::new(0);
+    let counted = || {
+        loads.set(loads.get() + 1);
+        catalog()
+    };
+    let (_, mut ws) = lab("ver-lazy");
+    let (faces, commentary) = sources(&fresh("ver-lazy-mods"));
+    // A folder, and an archive with its type given: nothing to look up.
+    import(&mut ws, &faces, known(&counted)).unwrap();
+    let typed = Options {
+        kind: Some("livecpk".parse().unwrap()),
+        ..known(&counted)
+    };
+    import(&mut ws, &commentary, typed).unwrap();
+    let rooted = Options {
+        roots: &["Focus_v2/SiderAddons/modules"],
+        ..known(&counted)
+    };
+    import(&mut ws, &v2, rooted).unwrap();
+    assert_eq!(loads.get(), 0);
+    ws.state.disabled.insert("focus-v2".into());
+    import(&mut ws, &v1, known(&counted)).unwrap();
+    assert_eq!(loads.get(), 1, "once per import");
+    // A loader that fails is the import's error, not a panic.
+    let broken = || Err(fl_core::error::input("catalog/x/releases.toml: broken"));
+    let copy = v1.with_file_name("Copy.zip");
+    fs::copy(&v1, &copy).unwrap();
+    let err = import(&mut ws, &copy, known(&broken)).err().unwrap();
+    assert_eq!(err.to_string(), "catalog/x/releases.toml: broken");
 }

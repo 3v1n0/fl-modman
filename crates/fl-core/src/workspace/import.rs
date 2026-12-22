@@ -3,7 +3,8 @@
 //! `mods/<id>/` with its `mod.toml`, generated or given, enabled at the bottom of the list.
 //! Archives the catalog knows, and `update`: docs/engine.md, "Mod versions".
 
-use std::collections::BTreeSet;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +14,7 @@ use crate::HOST;
 use crate::adapters::fs::{sha256_file, walk_files};
 use crate::base::Snapshot;
 use crate::build::{Conflict, build};
-use crate::catalog::{Catalog, Release};
+use crate::catalog::{Catalog, Loader, Release};
 use crate::error::{Error, Result, input, io};
 use crate::kinds::{self, JUNK, Kind, Listing, Root};
 use crate::manifest::{FILE_NAME, INDEX, Manifest, Package, fold_case};
@@ -32,11 +33,13 @@ pub struct Options<'a> {
     pub roots: &'a [&'a str],
     /// `--manifest`: a `mod.toml` (from `catalog/`) to use instead of a generated one.
     pub manifest: Option<&'a Path>,
-    /// Recognises an archive by SHA-256; unused for a folder or with kind, roots or manifest.
-    pub catalog: Option<&'a Catalog>,
+    /// Loads the catalog of known archives; called only when the import can use it.
+    pub catalog: Option<Loader<'a>>,
     /// `--update <id>`: take that mod's place and on/off state; that mod is disabled.
     pub update: Option<&'a str>,
 }
+
+type Packages = BTreeMap<String, Package>;
 
 pub struct Imported {
     pub id: String,
@@ -234,10 +237,24 @@ fn merge(parts: Vec<Result<Manifest>>) -> Result<Manifest> {
     Ok(all)
 }
 
-/// Imports an archive or folder as `mods/<id>/` (id from its name) and enables it at the
-/// bottom of the list. The mod is built in `staging/` and moved into `mods/` only once it loads;
-/// a given manifest must find every `put.from` in the payload.
-pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> {
+/// The catalog of an import, loaded when first needed.
+struct Lazy<'a> {
+    load: Option<Loader<'a>>,
+    cell: OnceCell<Catalog>,
+}
+
+impl Lazy<'_> {
+    fn get(&self) -> Result<Option<&Catalog>> {
+        if let (None, Some(load)) = (self.cell.get(), self.load) {
+            let _ = self.cell.set(load()?);
+            crate::lap("catalog");
+        }
+        Ok(self.cell.get())
+    }
+}
+
+/// The name of `src` without its extension, and the mod id its words make.
+fn name_and_id(src: &Path) -> (String, String) {
     let stem = if src.is_dir() {
         src.file_name()
     } else {
@@ -245,61 +262,144 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     };
     let stem = stem.map_or(String::new(), |s| s.to_string_lossy().into_owned());
     let words = stem.to_lowercase();
-    let words: Vec<&str> = words.split(|c: char| !c.is_alphanumeric()).collect();
-    let id = words
-        .into_iter()
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join("-");
+    let words = words.split(|c: char| !c.is_alphanumeric());
+    let id: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
+    let id = id.join("-");
+    (stem, id)
+}
+
+/// The release the archive `src` is; none for a folder or with a kind, roots or manifest given.
+fn recognise(src: &Path, opt: &Options, catalog: &Lazy) -> Result<Option<Release>> {
     let explicit = opt.kind.is_some() || !opt.roots.is_empty() || opt.manifest.is_some();
-    let known = match opt.catalog {
-        Some(c) if !explicit && src.is_file() => c.recognise(&sha256_file(src)?),
-        _ => None,
-    };
-    crate::lap("recognise");
-    if let Some(old) = opt.update {
-        ws.position(old)?;
-    } else if let Some((r, (old, version))) = known.and_then(|r| Some((r, ws.installed(r)?))) {
-        let (name, new, src) = (&r.name, &r.version, src.display());
-        return Err(input(format!(
-            "{name} {version} is already in the list as {old}: to put {new} in its place run \
-             `fl-modman import \"{src}\" --update {old}` (or disable {old} first to keep both \
-             in the list)"
-        )));
+    if explicit || !src.is_file() {
+        return Ok(None);
     }
-    // An update often has the old archive's file name: it takes the next free id.
-    let taken = |id: &str| ws.dir.join("mods").join(id).exists() || ws.position(id).is_ok();
-    let id = match opt.update {
-        Some(_) if !id.is_empty() && taken(&id) => {
-            let free = |n| Some(format!("{id}-{n}")).filter(|c| !taken(c));
-            (2..).find_map(free).expect("a free id")
+    match catalog.get()? {
+        Some(c) => Ok(c.recognise(&sha256_file(src)?).cloned()),
+        None => Ok(None),
+    }
+}
+
+/// The version of a mod as a message shows it.
+fn shown(version: Option<&String>) -> String {
+    version.map_or("(version not recorded)".into(), String::clone)
+}
+
+impl Workspace {
+    /// Refuses a known file whose mod is in the list: that version, or another one that is on.
+    fn refuse_installed(&self, r: &Release) -> Result<()> {
+        let (name, version) = (r.name.clone(), r.version.clone());
+        // The mods of this catalog mod, lowest first: id, version, on.
+        let mut mods = Vec::new();
+        for id in self.state.mods.iter().rev() {
+            if let Some(m) = self
+                .manifest(id)
+                .ok()
+                .filter(|m| m.name.as_ref() == Some(&name))
+            {
+                mods.push((id.clone(), m.version, !self.state.disabled.contains(id)));
+            }
         }
-        _ => id,
-    };
-    let roots: Vec<&str> = match known {
-        Some(r) => r.roots.iter().map(String::as_str).collect(),
-        None => opt.roots.to_vec(),
-    };
-    let kind = opt.kind.or(known.and_then(|r| r.kind));
-    let opt = Options {
-        kind,
-        roots: &roots,
-        ..opt
-    };
-    let (staging, dest) = (ws.dir.join("staging"), ws.dir.join("mods").join(&id));
-    if id.is_empty() || dest.exists() || ws.state.mods.contains(&id) {
-        return Err(input(format!("mod {id:?} already exists or has no name")));
+        let same = |on| {
+            mods.iter()
+                .find(|m| m.2 == on && m.1.as_ref() == Some(&version))
+        };
+        let other = mods.iter().find(|m| m.2);
+        // Switched off, it is the answer only when no version is on.
+        let off = same(false).filter(|_| other.is_none());
+        if let Some((id, _, on)) = same(true).or(off) {
+            let (id, on) = (id.clone(), *on);
+            return Err(Error::AlreadyInstalled {
+                name,
+                version,
+                id,
+                on,
+            });
+        }
+        match other {
+            Some((id, have, _)) => Err(Error::OtherVersion {
+                name,
+                have: shown(have.as_ref()),
+                new: version,
+                id: id.clone(),
+            }),
+            None => Ok(()),
+        }
     }
-    let _ = fs::remove_dir_all(&staging);
-    let (top, out) = (staging.join("archive"), staging.join("mod").join(&id));
-    let top = if src.is_dir() {
-        src.to_path_buf()
-    } else {
-        HOST.extract(src, &top).map(|()| top)?
-    };
-    let base = ws.base()?;
+
+    /// Refuses `--update old` with a known file of another catalog mod than `old` is.
+    fn refuse_other_mod(&self, old: &str, r: Option<&Release>, catalog: &Lazy) -> Result<()> {
+        self.position(old)?;
+        let (Some(r), Some(c)) = (r, catalog.get()?) else {
+            return Ok(());
+        };
+        match self.manifest(old).ok().and_then(|m| m.name) {
+            Some(name) if name != r.name && c.names(&name) => Err(input(format!(
+                "{old} is {name}, and this file is {} {}: --update replaces a mod with another \
+                 version of the same mod",
+                r.name, r.version
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// `id`, or `id-2`, `id-3`, … when a mod has it: an update often keeps the archive's name.
+    fn free_id(&self, id: String) -> String {
+        let taken = |id: &str| self.dir.join("mods").join(id).exists() || self.position(id).is_ok();
+        if id.is_empty() || !taken(&id) {
+            return id;
+        }
+        let free = |n| Some(format!("{id}-{n}")).filter(|c| !taken(c));
+        (2..).find_map(free).expect("a free id")
+    }
+
+    /// Refuses mod `new` when an enabled mod the catalog knows has its name or mostly its files.
+    fn refuse_look_alike(&self, new: &str, pkgs: &Packages, catalog: &Lazy) -> Result<()> {
+        let new = &pkgs[new];
+        for id in self.enabled().iter().rev() {
+            let Some((old, name)) = pkgs
+                .get(id)
+                .and_then(|p| Some((p, p.manifest.name.as_ref()?)))
+            else {
+                continue;
+            };
+            let shared = new.puts.keys().filter(|k| old.puts.contains_key(*k));
+            let files = shared.count() * 2 >= new.puts.len().max(old.puts.len()).max(1);
+            let named = new.manifest.name.as_ref();
+            let named = named.is_some_and(|n| n.eq_ignore_ascii_case(name));
+            if (named || files) && catalog.get()?.is_some_and(|c| c.names(name)) {
+                return Err(Error::MaybeNewer {
+                    name: name.clone(),
+                    have: shown(old.manifest.version.as_ref()),
+                    id: id.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What `stage` needs to know about the import.
+struct Source<'a> {
+    /// The extracted archive, or the folder.
+    top: &'a Path,
+    /// The name of the archive or folder, without extension.
+    stem: &'a str,
+    /// The release the archive is, when the catalog knows it.
+    known: Option<&'a Release>,
+}
+
+/// Builds the mod's package in `out` (payload, `mod.toml`, index); its roots and first kind.
+fn stage(
+    ws: &Workspace,
+    base: &Snapshot,
+    src: &Source,
+    out: &Path,
+    opt: &Options,
+) -> Result<(Vec<PathBuf>, Kind)> {
+    let (top, stem) = (src.top, src.stem);
     let dirs = match opt.roots {
-        [] => vec![find_root(&top, &base, &ws.t, opt.kind)?],
+        [] => vec![find_root(top, base, &ws.t, opt.kind)?],
         roots => roots
             .iter()
             .map(|r| paths::normalize(r).map(|r| top.join(r)))
@@ -313,19 +413,19 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
             .iter()
             .find(|b| a.starts_with(b) || b.starts_with(a))
         {
-            let (a, b) = (rel(&top, a), rel(&top, b));
+            let (a, b) = (rel(top, a), rel(top, b));
             return Err(input(format!("the roots {a} and {b} overlap")));
         }
     }
     let (t, team) = (&ws.t, opt.team);
     let (mut found, mut copies, mut manifests) = (Vec::new(), Vec::new(), Vec::new());
     for dir in &dirs {
-        let kind = opt.kind.or(kinds::detect(&listing(dir, &base, t)?));
+        let kind = opt.kind.or(kinds::detect(&listing(dir, base, t)?));
         let kind = kind.ok_or_else(|| input("cannot tell the mod type; pass --type"))?;
-        let name = dir.file_name().filter(|_| *dir != top);
-        let name = name.map_or(stem.clone(), |n| n.to_string_lossy().into_owned());
+        let name = dir.file_name().filter(|_| dir != top);
+        let name = name.map_or(stem.to_string(), |n| n.to_string_lossy().into_owned());
         let files = payload(dir)?;
-        let (name, files, base) = (name.as_str(), files.as_slice(), &base);
+        let (name, files) = (name.as_str(), files.as_slice());
         let c = kind.contribute(&Root {
             name,
             files,
@@ -347,12 +447,12 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let manifest = match manifests.len() {
         1 => manifests.remove(0),
         _ => merge(manifests).map(|m| Manifest {
-            name: Some(stem.clone()),
+            name: Some(stem.to_string()),
             ..m
         }),
     };
-    let (kind, base) = (found[0], &base);
-    let given = match (opt.manifest, known) {
+    let kind = found[0];
+    let given = match (opt.manifest, src.known) {
         (Some(m), _) => Some(fs::read_to_string(m).map_err(io(m))?),
         (None, r) => r.map(|r| r.manifest_toml.clone()),
     };
@@ -375,11 +475,62 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     };
     for (from, to) in &copies {
         let to = out.join(to);
-        fs::create_dir_all(to.parent().expect("file")).map_err(io(&out))?;
+        fs::create_dir_all(to.parent().expect("file")).map_err(io(out))?;
         fs::copy(from, &to).map_err(io(from))?;
     }
-    fs::write(out.join(FILE_NAME), toml).map_err(io(&out))?;
-    write_index(&out)?;
+    fs::write(out.join(FILE_NAME), toml).map_err(io(out))?;
+    write_index(out)?;
+    Ok((dirs, kind))
+}
+
+/// Imports an archive or folder as `mods/<id>/` (id from its name) and enables it at the
+/// bottom of the list. The mod is built in `staging/` and moved into `mods/` only once it loads;
+/// a given manifest must find every `put.from` in the payload.
+pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> {
+    let (stem, id) = name_and_id(src);
+    let catalog = Lazy {
+        load: opt.catalog,
+        cell: OnceCell::new(),
+    };
+    let known = recognise(src, &opt, &catalog)?;
+    crate::lap("recognise");
+    let id = match (opt.update, &known) {
+        (Some(old), r) => {
+            ws.refuse_other_mod(old, r.as_ref(), &catalog)?;
+            ws.free_id(id)
+        }
+        (None, Some(r)) => ws.refuse_installed(r).map(|()| id)?,
+        (None, None) => id,
+    };
+    // A known archive takes its roots and type from its release.
+    let roots: Vec<&str> = match &known {
+        Some(r) => r.roots.iter().map(String::as_str).collect(),
+        None => opt.roots.to_vec(),
+    };
+    let kind = opt.kind.or(known.as_ref().and_then(|r| r.kind));
+    let opt = Options {
+        kind,
+        roots: &roots,
+        ..opt
+    };
+    let (staging, dest) = (ws.dir.join("staging"), ws.dir.join("mods").join(&id));
+    if id.is_empty() || dest.exists() || ws.state.mods.contains(&id) {
+        return Err(input(format!("mod {id:?} already exists or has no name")));
+    }
+    let _ = fs::remove_dir_all(&staging);
+    let (top, out) = (staging.join("archive"), staging.join("mod").join(&id));
+    let top = if src.is_dir() {
+        src.to_path_buf()
+    } else {
+        HOST.extract(src, &top).map(|()| top)?
+    };
+    let base = &ws.base()?;
+    let source = Source {
+        top: &top,
+        stem: &stem,
+        known: known.as_ref(),
+    };
+    let (dirs, kind) = stage(ws, base, &source, &out, &opt)?;
     let mut pkgs = ws.packages()?;
     let pkg = Package::load(&out, &ws.t).map_err(|e| {
         match opt.manifest.is_some() || known.is_some() {
@@ -391,6 +542,9 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     pkgs.insert(id.clone(), pkg);
     if ws.t.case_insensitive {
         fold_case(&mut pkgs, &base.files);
+    }
+    if opt.update.is_none() && known.is_none() {
+        ws.refuse_look_alike(&id, &pkgs, &catalog)?;
     }
     let on = ws.enabled().into_iter();
     let list: Vec<String> = match opt.update {
@@ -435,25 +589,8 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         absent,
         map_teams,
         conflicts,
-        release: known.cloned(),
+        release: known,
     })
-}
-
-impl Workspace {
-    /// The lowest enabled mod whose `mod.toml` has the name of `r`'s catalog mod, and its version.
-    fn installed(&self, r: &Release) -> Option<(String, String)> {
-        let version = |id: &String| {
-            let m = self
-                .manifest(id)
-                .ok()
-                .filter(|m| m.name.as_ref() == Some(&r.name))?;
-            Some((
-                id.clone(),
-                m.version.unwrap_or_else(|| "(no version)".into()),
-            ))
-        };
-        self.enabled().iter().rev().find_map(version)
-    }
 }
 
 /// The top folders and files of a staged package (without its `mod.toml`), for an error.

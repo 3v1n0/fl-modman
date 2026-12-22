@@ -13,7 +13,7 @@ use fl_core::kinds::Kind;
 use fl_core::plan::{Plan, human_size};
 use fl_core::usage::{ModUsage, Usage};
 use fl_core::workspace::Workspace;
-use fl_core::{Result, detect, graphics, hash, settings};
+use fl_core::{Error, Result, detect, graphics, hash, settings};
 
 #[derive(Parser)]
 #[command(
@@ -46,8 +46,7 @@ enum Cmd {
         #[arg(long)]
         prefix: Option<PathBuf>,
     },
-    /// Import a mod archive (zip, 7z, rar) or folder, enabled at the bottom (it wins). An archive
-    /// the built-in catalog knows by its SHA-256 needs no --manifest, --root or --type.
+    /// Import a mod archive (zip, 7z, rar) or folder, enabled at the bottom (it wins); a file fl-modman knows needs no options.
     Import {
         src: PathBuf,
         #[arg(long = "type")]
@@ -63,13 +62,16 @@ enum Cmd {
         /// Use this mod.toml (e.g. catalog/<id>/mod.toml) instead of generating one.
         #[arg(long)]
         manifest: Option<PathBuf>,
-        /// Import as the new version of mod <ID>: it takes that mod's place in the list and its
-        /// on/off state, and <ID> is switched off (kept, so older generations still roll back).
+        /// Replace mod <ID> with this file: it takes <ID>'s place in the list, and <ID> is switched off and kept.
         #[arg(long, value_name = "ID")]
         update: Option<String>,
     },
-    /// Show the mod list with each mod's version (the lower mod wins).
-    List,
+    /// Show the mod list (the lower mod wins).
+    List {
+        /// Also show each mod's version, after its id.
+        #[arg(long)]
+        versions: bool,
+    },
     Enable {
         id: String,
     },
@@ -135,10 +137,66 @@ fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("{}", refusal(&e).unwrap_or(format!("error: {e}")));
             ExitCode::FAILURE
         }
     }
+}
+
+/// `arg` for a shell command line: single-quoted unless it is only letters, digits, `-` and `_`.
+fn quote(arg: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if !arg.is_empty() && arg.chars().all(plain) {
+        return arg.into();
+    }
+    // shortcut: PowerShell's escape on Windows; cmd.exe would need double quotes.
+    let quote = if cfg!(windows) { "''" } else { r"'\''" };
+    let shown = |c: char| if c.is_control() { '?' } else { c };
+    let arg: String = arg.chars().map(shown).collect();
+    format!("'{}'", arg.replace('\'', quote))
+}
+
+/// The command line of this run, before `import` or whole, with `more` after it.
+fn command(whole: bool, more: &[&str]) -> String {
+    let args = std::env::args_os().skip(1);
+    let args = args.map(|a| a.to_string_lossy().into_owned());
+    let args: Vec<String> = args.take_while(|a| whole || a != "import").collect();
+    let args = args.iter().map(String::as_str).chain(more.iter().copied());
+    let words: Vec<String> = args.map(quote).collect();
+    format!("  fl-modman {}", words.join(" "))
+}
+
+/// An import that stopped for the player to decide: what they have, and the command to run.
+fn refusal(e: &Error) -> Option<String> {
+    let update = |id: &str| command(true, &["--update", id]);
+    Some(match e {
+        Error::AlreadyInstalled {
+            name, version, id, ..
+        } => format!(
+            "{name} {version} is already in your list, switched off ({id}).\n\
+             To switch it on, run:\n{}",
+            command(false, &["enable", id])
+        ),
+        Error::OtherVersion {
+            name,
+            have,
+            new,
+            id,
+        } => format!(
+            "You have {name} {have} ({id}). This file is {name} {new}.\n\
+             To replace it with {name} {new}, run:\n{}",
+            update(id)
+        ),
+        Error::MaybeNewer { name, have, id } => format!(
+            "This may be a newer {name} that fl-modman does not know yet: it has the same \
+             name or files as {name} {have} ({id}), which you have.\n\
+             To replace {name} {have} with this file, run:\n{}\n\
+             If it is a different mod, switch {id} off, import this file, and switch {id} on \
+             again.",
+            update(id)
+        ),
+        _ => return None,
+    })
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -180,9 +238,13 @@ fn run(cli: Cli) -> Result<()> {
             let roots: Vec<&str> = root.iter().map(String::as_str).collect();
             let (team, manifest) = (team.as_deref(), manifest.as_deref());
             // FL_MODMAN_CATALOG: a catalog folder to use instead of the built-in one.
-            let catalog = match std::env::var_os("FL_MODMAN_CATALOG") {
-                Some(dir) => Catalog::load(Path::new(&dir))?,
-                None => Catalog::builtin()?,
+            let catalog = || match std::env::var_os("FL_MODMAN_CATALOG") {
+                Some(dir) => {
+                    let dir = Path::new(&dir);
+                    eprintln!("FL_MODMAN_CATALOG: using the catalog in {}", dir.display());
+                    Catalog::load(dir)
+                }
+                None => Catalog::builtin(),
             };
             let opt = Options {
                 kind,
@@ -192,9 +254,17 @@ fn run(cli: Cli) -> Result<()> {
                 catalog: Some(&catalog),
                 update: update.as_deref(),
             };
-            let m = import(&mut ws, &src, opt)?;
+            let m = match import(&mut ws, &src, opt) {
+                // Nothing to do is not a failure.
+                Err(e @ Error::AlreadyInstalled { on: true, .. }) => {
+                    println!("{e}");
+                    return Ok(());
+                }
+                m => m?,
+            };
             if let Some(r) = &m.release {
-                println!("recognised: {} {} (catalog)", r.name, r.version);
+                let (name, version) = (&r.name, &r.version);
+                println!("This is {name} {version}: fl-modman knows this file.");
             }
             let (id, kind, root, n) = (&m.id, m.kind, &m.root, m.files.len());
             let on = if ws.state.disabled.contains(id) {
@@ -202,8 +272,14 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 "enabled"
             };
+            let version = |id: &str| ws.manifest(id).ok().and_then(|m| m.version);
             let place = match &update {
-                Some(old) => format!("{on} in place of {old} (now disabled)"),
+                Some(old) => match (version(old), version(id)) {
+                    (Some(a), Some(b)) => {
+                        format!("{on} in place of {old} (now disabled): replaces {a} with {b}")
+                    }
+                    _ => format!("{on} in place of {old} (now disabled)"),
+                },
                 None => "enabled last".into(),
             };
             println!("imported {id} ({kind:?}, root {root}): {n} file(s), {place}");
@@ -218,19 +294,25 @@ fn run(cli: Cli) -> Result<()> {
             for c in &m.conflicts {
                 println!("  ! {c} (e.g. {})", c.items[0]);
             }
+            if update.is_some() {
+                println!("The game is unchanged until you run `fl-modman apply --yes`.");
+            }
         }
-        Cmd::List => {
+        Cmd::List { versions } => {
             for (i, m) in ws.state.mods.iter().enumerate() {
                 let on = if ws.state.disabled.contains(m) {
                     " "
                 } else {
                     "x"
                 };
-                let version = ws.manifest(m).ok().and_then(|m| m.version);
-                println!(
-                    "{i:3}  [{on}] {m}{}",
-                    version.map_or(String::new(), |v| format!("  {v}"))
-                );
+                let version = versions.then(|| ws.manifest(m).ok()?.version);
+                let version = version.flatten().unwrap_or_default();
+                // A version is free text of a mod.toml: no control characters on the terminal.
+                let version: String = version.chars().filter(|c| !c.is_control()).collect();
+                match version.is_empty() {
+                    true => println!("{i:3}  [{on}] {m}"),
+                    false => println!("{i:3}  [{on}] {m}  {version}"),
+                }
             }
         }
         Cmd::Enable { id } => {

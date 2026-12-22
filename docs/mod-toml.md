@@ -6,7 +6,7 @@ fl-modman. Schema for slice 1 (grilling Q7, Q13):
 
 ```toml
 name = "Camp Nou 2026"        # optional, display name (defaults to the id)
-version = "1.0.0"             # optional, free text; `fl-modman list` shows it, a catalog release sets it
+version = "1.0.0"             # optional, free text; `fl-modman list --versions` shows it, a catalog release sets it
 exe = "<sha256 hex>"          # optional guard: on any other FL_2027.exe the mod is disabled with a warning
 
 cpk_root = ['.\livecpk\Camp Nou']           # sider.ini cpk.root lines; must start with .\
