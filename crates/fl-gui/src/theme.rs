@@ -87,6 +87,22 @@ pub fn save_palette(i: usize) {
     }
 }
 
+/// The workspace opened last time, if it still is one: the only one fl-modman opens without
+/// asking (a workspace found by detection, e.g. on a USB stick, is confirmed first).
+pub fn saved_workspace() -> Option<std::path::PathBuf> {
+    let dir = std::fs::read_to_string(choice("workspace")?).ok()?;
+    let dir = std::path::PathBuf::from(dir.trim());
+    dir.join("state.toml").is_file().then_some(dir)
+}
+
+/// Keeps `dir` as the workspace to open next time; a failure only loses the choice.
+pub fn save_workspace(dir: &std::path::Path) {
+    if let Some(f) = choice("workspace") {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, dir.to_string_lossy().as_bytes());
+    }
+}
+
 /// The folder the Add mod picker was in last time, if it still exists.
 pub fn saved_folder() -> Option<std::path::PathBuf> {
     folder_in(&choice("add-folder")?)

@@ -224,7 +224,9 @@ fn detect_finds_games_and_prefixes() {
         &home,
         &[
             ("Games/FL27/FL_2027.exe", ""),
+            ("Games/FL27/Data/dt00.cpk", ""),
             ("Games/umu/default/drive_c/Games/FL27-LAB/fl_2027.exe", ""),
+            ("Games/umu/default/drive_c/Games/FL27-LAB/Data/dt00.cpk", ""),
             (&format!("Games/umu/default/{spgame}"), ""),
             (&format!("{pfx}/{spgame}"), ""),
             (".local/share/Steam/steamapps/common/Other/game.exe", ""),
@@ -240,4 +242,141 @@ fn detect_finds_games_and_prefixes() {
         ]
     );
     assert_eq!(found.prefixes, [home.join(pfx), umu]);
+}
+
+#[test]
+fn search_finds_every_install_under_the_roots_and_keeps_to_its_bounds() {
+    let root = fresh("search-root");
+    write_files(
+        &root,
+        &[
+            ("a/Games/Football Life 2027/FL_2027.exe", ""),
+            ("a/Games/Football Life 2027/Data/dt00.cpk", ""),
+            ("b/x/y/z/w/FL27 copy/fl_2027.exe", ""),
+            ("b/x/y/z/w/FL27 copy/Data/dt00.cpk", ""),
+            ("c/$RECYCLE.BIN/old/FL_2027.exe", ""),
+            ("c/$RECYCLE.BIN/old/Data/dt00.cpk", ""),
+            ("d/one/two/three/four/five/six/seven/eight/FL_2027.exe", ""),
+            (
+                "d/one/two/three/four/five/six/seven/eight/Data/dt00.cpk",
+                "",
+            ),
+        ],
+    );
+    let roots = [root.clone(), root.join("a")];
+    let found = detect::search_in(&roots, "FL_2027.exe", 6, usize::MAX);
+    // Both installs, once each although `a` is reached from two roots; the recycle bin is
+    // skipped and the ninth level is past the depth.
+    assert_eq!(
+        found.games,
+        [
+            (root.join("a/Games/Football Life 2027"), None),
+            (root.join("b/x/y/z/w/FL27 copy"), None),
+        ]
+    );
+    // Out of folders to read: nothing past the budget.
+    let few = detect::search_in(&roots, "FL_2027.exe", 6, 2);
+    assert!(few.games.is_empty(), "{:?}", few.games);
+}
+
+#[cfg(unix)]
+#[test]
+fn search_does_not_follow_folder_links() {
+    let root = fresh("search-links");
+    write_files(
+        &root,
+        &[
+            ("real/FL27/FL_2027.exe", ""),
+            ("real/FL27/Data/dt00.cpk", ""),
+        ],
+    );
+    std::os::unix::fs::symlink(&root, root.join("real/loop")).unwrap();
+    std::os::unix::fs::symlink(root.join("real/FL27"), root.join("link")).unwrap();
+    let found = detect::search_in(std::slice::from_ref(&root), "FL_2027.exe", 8, usize::MAX);
+    assert_eq!(found.games, [(root.join("real/FL27"), None)]);
+}
+
+#[test]
+fn mods_that_ship_the_exe_and_workspaces_are_not_games() {
+    let root = fresh("search-not-games");
+    write_files(
+        &root,
+        &[
+            ("FL27/FL_2027.exe", ""),
+            ("FL27/Data/dt00.cpk", ""),
+            ("mods/SPFL27_update_1.2.0/FL_2027.exe", ""),
+            ("mods/SPFL27_update_1.2.0/download/x.cpk", ""),
+            ("fl-modman/state.toml", ""),
+            ("fl-modman/mods/ps9/game/FL_2027.exe", ""),
+            ("fl-modman/mods/ps9/game/Data/dt13_all.cpk", ""),
+            ("fl-modman/originals/FL_2027.exe", ""),
+            ("fl-modman/originals/Data/dt18_all.cpk", ""),
+        ],
+    );
+    let found = detect::search_in(std::slice::from_ref(&root), "FL_2027.exe", 8, usize::MAX);
+    assert_eq!(found.games, [(root.join("FL27"), None)]);
+}
+
+#[test]
+fn search_reads_every_root_level_by_level_and_says_when_it_stopped() {
+    let root = fresh("search-budget");
+    let mut files: Vec<(String, &str)> = (0..50).map(|i| (format!("big/d{i}/x/y/z"), "")).collect();
+    files.push(("small/FL27/FL_2027.exe".into(), ""));
+    files.push(("small/FL27/Data/dt00.cpk".into(), ""));
+    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    write_files(&root, &files);
+    let roots = [root.join("big"), root.join("small")];
+    // A depth-first walk spends 40 folders inside `big`; level by level reaches `small` first.
+    let found = detect::search_in(&roots, "FL_2027.exe", 8, 60);
+    assert_eq!(found.games, [(root.join("small/FL27"), None)]);
+    assert!(found.stopped_early);
+    let all = detect::search_in(&roots, "FL_2027.exe", 8, usize::MAX);
+    assert!(!all.stopped_early);
+}
+
+#[test]
+fn search_goes_exactly_depth_levels_deep() {
+    let root = fresh("search-depth");
+    write_files(
+        &root,
+        &[
+            ("1/2/3/FL27/FL_2027.exe", ""),
+            ("1/2/3/FL27/Data/x", ""),
+            ("a/b/c/d/FL27/FL_2027.exe", ""),
+            ("a/b/c/d/FL27/Data/x", ""),
+        ],
+    );
+    // The game folder at level 4 is read with depth 4; the one at level 5 is not.
+    let found = detect::search_in(std::slice::from_ref(&root), "FL_2027.exe", 4, usize::MAX);
+    assert_eq!(found.games, [(root.join("1/2/3/FL27"), None)]);
+}
+
+#[test]
+fn a_lone_state_toml_does_not_hide_a_folder() {
+    let root = fresh("search-state");
+    write_files(
+        &root,
+        &[
+            ("state.toml", "x = 1"),
+            ("Games/FL27/FL_2027.exe", ""),
+            ("Games/FL27/Data/x", ""),
+        ],
+    );
+    let found = detect::search_in(std::slice::from_ref(&root), "FL_2027.exe", 8, usize::MAX);
+    assert_eq!(found.games, [(root.join("Games/FL27"), None)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_data_link_counts_and_a_linked_root_is_read_once() {
+    let root = fresh("search-alias");
+    write_files(
+        &root,
+        &[("real/FL27/FL_2027.exe", ""), ("elsewhere/Data/x", "")],
+    );
+    std::os::unix::fs::symlink(root.join("elsewhere/Data"), root.join("real/FL27/Data")).unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("alias")).unwrap();
+    let roots = [root.join("real"), root.join("alias")];
+    let found = detect::search_in(&roots, "FL_2027.exe", 8, usize::MAX);
+    assert_eq!(found.games, [(root.join("real/FL27"), None)]);
 }

@@ -33,8 +33,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// List FL27 installs and Wine prefixes found in the usual places.
-    Detect,
+    /// List FL27 installs and Wine prefixes found in the usual places; --all searches the whole computer.
+    Detect {
+        /// Search every drive (Windows) or home and the mount points (Linux); slower.
+        #[arg(long)]
+        all: bool,
+    },
     /// Create the workspace and take the base snapshot of the game as it is.
     Init {
         game_dir: PathBuf,
@@ -138,7 +142,7 @@ fn run(cli: Cli) -> Result<()> {
         .or_else(|| std::env::var_os("FL_MODMAN").map(PathBuf::from));
     let home = std::env::home_dir().unwrap_or_default();
     let (cmd, mut ws) = match (cli.cmd, dir) {
-        (Cmd::Detect, _) => return detect_cmd(&home),
+        (Cmd::Detect { all }, _) => return detect_cmd(&home, all),
         (Cmd::Doctor, _) => return doctor(&home),
         (Cmd::Init { game_dir, prefix }, dir) => return init(&game_dir, prefix, dir),
         (_, None) => return Err(input("pass --workspace <dir> or set FL_MODMAN")),
@@ -299,7 +303,7 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Cmd::Detect | Cmd::Doctor | Cmd::Init { .. } | Cmd::Recover { .. } | Cmd::Usage => {
+        Cmd::Detect { .. } | Cmd::Doctor | Cmd::Init { .. } | Cmd::Recover { .. } | Cmd::Usage => {
             unreachable!()
         }
     }
@@ -429,8 +433,23 @@ fn report((plan, n): (Plan, Option<u32>)) {
     }
 }
 
-fn detect_cmd(home: &Path) -> Result<()> {
-    let found = detect::detect(home, "FL_2027.exe");
+fn detect_cmd(home: &Path, all: bool) -> Result<()> {
+    let found = match all {
+        true => detect::search(home, "FL_2027.exe"),
+        false => detect::detect(home, "FL_2027.exe"),
+    };
+    if found.games.is_empty() {
+        match all {
+            true if found.stopped_early => println!(
+                "the search stopped after {} folders without finding FL_2027.exe; run: fl-modman init \"<game folder>\"",
+                detect::SEARCH_FOLDERS
+            ),
+            true => println!("no FL_2027.exe found; run: fl-modman init \"<game folder>\""),
+            false => {
+                println!("no FL_2027.exe found in the usual places: try fl-modman detect --all")
+            }
+        }
+    }
     for (g, p) in &found.games {
         let p = p.as_ref().map_or("-".into(), |p| p.display().to_string());
         println!("game   {}   (inside prefix: {p})", g.display());

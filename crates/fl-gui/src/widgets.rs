@@ -113,6 +113,12 @@ impl Browser {
     }
 
     fn load(&mut self) {
+        // Above a drive's root (Windows): the drives.
+        if self.dir.as_os_str().is_empty() {
+            let drives = fl_core::detect::drives().into_iter();
+            self.entries = drives.map(|d| (d.display().to_string(), true)).collect();
+            return;
+        }
         let list = fs::read_dir(&self.dir).into_iter().flatten().flatten();
         self.entries = list
             .map(|e| {
@@ -133,9 +139,14 @@ impl Browser {
             .position(|e| *e.0 == *name.to_string_lossy())
     }
 
-    /// Goes to the parent folder; false at the root.
+    /// Goes to the parent folder; from a drive's root (Windows) to the list of drives; false
+    /// at the top.
     pub fn up(&mut self) -> bool {
-        let moved = self.dir.pop();
+        let mut moved = self.dir.pop();
+        if !moved && !self.dir.as_os_str().is_empty() && !fl_core::detect::drives().is_empty() {
+            self.dir = PathBuf::new();
+            moved = true;
+        }
         self.load();
         moved
     }
@@ -157,10 +168,16 @@ impl Browser {
         let labels = &labels[usize::from(!cancel)..];
         let split = ui::Split::new(ui, labels);
         split.body(ui, |ui| {
-            ui::card(ui, &self.dir.display().to_string(), |ui| {
+            let title = match self.dir.as_os_str().is_empty() {
+                true => "This computer".to_string(),
+                false => self.dir.display().to_string(),
+            };
+            ui::card(ui, &title, |ui| {
                 for (i, (name, dir)) in self.entries.iter().enumerate() {
                     let text = if *dir {
-                        format!("▶ {name}/")
+                        // A drive (`C:\\`) already ends in its separator.
+                        let sep = if name.ends_with(['\\', '/']) { "" } else { "/" };
+                        format!("▶ {name}{sep}")
                     } else {
                         name.clone()
                     };
@@ -180,6 +197,8 @@ impl Browser {
             Some(0) => return Some(None),
             Some(1) if self.up() => nav.reset(),
             Some(1) => {}
+            // "This computer" (the drive list) is not a folder to use.
+            Some(_) if self.dir.as_os_str().is_empty() => {}
             Some(_) => return Some(Some(self.dir.clone())),
             None => {}
         }
@@ -198,6 +217,20 @@ impl Browser {
 mod tests {
     use super::*;
     use Action::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn up_from_a_drive_root_lists_the_drives() {
+        let mut b = Browser::new(Path::new("C:\\"), false);
+        assert!(b.up());
+        assert!(b.dir.as_os_str().is_empty());
+        assert!(
+            b.entries.iter().any(|(n, d)| n == "C:\\" && *d),
+            "{:?}",
+            b.entries
+        );
+        assert!(!b.up());
+    }
 
     #[test]
     fn picker_edits_digits_with_wraparound() {

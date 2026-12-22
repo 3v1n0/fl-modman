@@ -87,6 +87,7 @@ fn opened(ws: Workspace) -> Result<Then> {
     // Before the game can start again and rewrite its logs (the last crash's sider.log).
     let saved = fl_core::logs::snapshot(&ws.state.game, &ws.dir);
     Ok(Box::new(move |app: &mut App| {
+        crate::theme::save_workspace(&ws.dir);
         (app.ws, app.cache) = (Some(ws), Some(cache));
         app.goto(Tab::Mods);
         if let Err(e) = saved {
@@ -219,8 +220,9 @@ impl App {
             palette: crate::theme::saved_palette(),
             ..Default::default()
         };
-        match app.ws_override.clone() {
-            Some(d) if d.join("state.toml").is_file() => app.open(d),
+        match (app.ws_override.clone(), crate::theme::saved_workspace()) {
+            (Some(d), _) if d.join("state.toml").is_file() => app.open(d),
+            (None, Some(d)) => app.open(d),
             _ => pick::detect(&mut app),
         }
         crate::ui::set_palette(app.palette);
