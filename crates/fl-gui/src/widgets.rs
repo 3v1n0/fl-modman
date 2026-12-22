@@ -175,7 +175,9 @@ impl Browser {
             ui::card(ui, &title, |ui| {
                 for (i, (name, dir)) in self.entries.iter().enumerate() {
                     let text = if *dir {
-                        format!("▶ {name}/")
+                        // A drive (`C:\\`) already ends in its separator.
+                        let sep = if name.ends_with(['\\', '/']) { "" } else { "/" };
+                        format!("▶ {name}{sep}")
                     } else {
                         name.clone()
                     };
