@@ -132,7 +132,7 @@ fn an_unknown_archive_gets_a_note_with_its_version_tied_files_and_a_known_one_ge
             ("Cup/modules/cup.dll", "MZ"),
             ("Cup/modules/cup.luac", "\x1bLua"),
             ("Cup/modules/hook.ASI", "MZ"),
-            ("Cup/modules/a\x1b[2K\n\u{202e}b.exe", "MZ"),
+            ("Cup/modules/a\u{202e}b.exe", "MZ"),
             ("Cup/modules/short.lua", "\x1b"),
         ],
     );
@@ -143,7 +143,7 @@ fn an_unknown_archive_gets_a_note_with_its_version_tied_files_and_a_known_one_ge
         m.notice(),
         [
             GUESSED.to_string(),
-            format!("SiderAddons/modules/a[2Kb.exe: a program file, {tied}"),
+            format!("SiderAddons/modules/ab.exe: a program file, {tied}"),
             format!("SiderAddons/modules/cup.dll: a program file, {tied}"),
             format!("SiderAddons/modules/cup.lua: a compiled Lua file, {tied}"),
             format!("SiderAddons/modules/cup.luac: a compiled Lua file, {tied}"),
@@ -151,13 +151,30 @@ fn an_unknown_archive_gets_a_note_with_its_version_tied_files_and_a_known_one_ge
         ]
     );
     assert!(
-        m.files
-            .contains(&"SiderAddons/modules/a[2Kb.exe".to_string()),
+        m.files.contains(&"SiderAddons/modules/ab.exe".to_string()),
         "{:?}",
         m.files
     );
     let m = import(&mut ws, &v1, known(&catalog)).unwrap();
     assert!(m.notice().is_empty(), "{:?}", m.notice());
+}
+
+// Windows refuses such a name at extraction, so there is nothing to print there.
+#[cfg(unix)]
+#[test]
+fn control_characters_in_a_file_name_never_reach_the_import_lines() {
+    let esc = zip(
+        &fresh("ver-esc-zip").join("Esc.zip"),
+        &[
+            ("Esc/modules/a\x1b[2K\nb.dll", "MZ"),
+            ("Esc/modules/esc.lua", "-- text"),
+        ],
+    );
+    let (_, mut ws) = lab("ver-esc");
+    let m = import(&mut ws, &esc, Options::default()).unwrap();
+    let lines = [m.notice(), m.files.clone()].concat().join("|");
+    assert!(lines.contains("SiderAddons/modules/a[2Kb.dll"), "{lines:?}");
+    assert!(!lines.contains(char::is_control), "{lines:?}");
 }
 
 #[test]
