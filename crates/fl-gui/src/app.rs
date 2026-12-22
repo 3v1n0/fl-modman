@@ -526,8 +526,9 @@ impl App {
         ui.heading(&c.title);
         ui.add_space(S2);
         ui::body(ui, |ui| ui::card(ui, "", |ui| ui.monospace(&c.body)));
-        // Deleting files starts on Cancel.
-        let focus = usize::from(!matches!(c.act, Act::Free(..)));
+        // Deleting files starts on Cancel, and so does the update question: it comes up
+        // unasked a few seconds after start, where a press meant for the list would accept it.
+        let focus = usize::from(!matches!(c.act, Act::Free(..) | Act::Update));
         let pressed = ui::actions_focus(ui, &mut self.nav, &["Cancel", &c.yes], focus);
         let yes = pressed == Some(1);
         if yes || back || pressed.is_some() {

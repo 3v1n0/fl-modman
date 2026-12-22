@@ -22,6 +22,8 @@ pub const SUMS_SECS: u64 = 60;
 pub const PACKAGE_SECS: u64 = 1800;
 /// The end of every download's temp file name: `<asset>.<pid>.flmm-update`.
 const DOWNLOAD_EXT: &str = ".flmm-update";
+/// The end of an exe's temp name while it is taken out of the zip: `<exe>.flmm-new`.
+const NEW_EXT: &str = ".flmm-new";
 
 /// GitHub's latest published release, within `max_secs`.
 pub fn latest(max_secs: u64) -> Result<Release> {
@@ -33,7 +35,7 @@ pub fn latest(max_secs: u64) -> Result<Release> {
 }
 
 /// Fetches an allowed `url` into `out`, or into memory when `out` is `None`.
-fn get(url: &str, out: Option<&Path>, max_secs: u64) -> Result<Vec<u8>> {
+fn get(url: &str, out: Option<File>, max_secs: u64) -> Result<Vec<u8>> {
     match allowed(url) {
         true => curl(url, out, max_secs),
         false => Err(input(format!("refusing to fetch {url}"))),
@@ -41,9 +43,11 @@ fn get(url: &str, out: Option<&Path>, max_secs: u64) -> Result<Vec<u8>> {
 }
 
 /// `curl -fsSL` without the user's `.curlrc`, https only (also after redirects), with a time
-/// limit; a connection that stalls (under 1 KiB/s for 30 s) fails too. curl's own message goes
-/// to stderr; the player sees a plain one.
-fn curl(url: &str, out: Option<&Path>, max_secs: u64) -> Result<Vec<u8>> {
+/// limit; a connection that stalls (under 1 KiB/s for 30 s) fails too. curl writes to its
+/// standard output, which is `out` when given: curl never gets a file path, so a path it could
+/// not spell (an old Windows curl without Unicode) or a link planted at it cannot matter.
+/// curl's own message goes to stderr; the player sees a plain one.
+fn curl(url: &str, out: Option<File>, max_secs: u64) -> Result<Vec<u8>> {
     let mut c = super::host::command(if cfg!(windows) { "curl.exe" } else { "curl" });
     // `-q` only works as the first argument.
     c.args([
@@ -64,7 +68,7 @@ fn curl(url: &str, out: Option<&Path>, max_secs: u64) -> Result<Vec<u8>> {
     ]);
     c.arg("--max-time").arg(max_secs.to_string());
     if let Some(out) = out {
-        c.arg("-o").arg(out);
+        c.stdout(Stdio::from(out));
     }
     c.arg(url).stdin(Stdio::null());
     let offline = || input("Couldn't reach GitHub (no internet?). Try again later.");
@@ -82,7 +86,14 @@ fn curl(url: &str, out: Option<&Path>, max_secs: u64) -> Result<Vec<u8>> {
         false => {
             let why = String::from_utf8_lossy(&o.stderr);
             eprintln!("update: {url}: {}", why.trim());
-            Err(offline())
+            // curl's exit code 23: it could not write what it received.
+            match o.status.code() {
+                Some(23) => Err(input(
+                    "fl-modman couldn't save the download (is the disk full?). Nothing was \
+                     changed.",
+                )),
+                _ => Err(offline()),
+            }
         }
     }
 }
@@ -101,6 +112,15 @@ impl Install {
     /// AppImage, as the only Linux package is the AppImage).
     pub fn current() -> Result<Self> {
         let exe = std::env::current_exe().map_err(|e| input(format!("own path: {e}")))?;
+        if cfg!(windows) && !kept_its_name(&exe) {
+            // The update replaces fl-modman.exe and fl-modman-gui.exe: a renamed copy would
+            // stay as it is and ask to update at every start.
+            let name = exe.file_name().unwrap_or_default().to_string_lossy();
+            return Err(input(format!(
+                "This copy is named {name}, so it can't update itself: name it {CLI_EXE} or \
+                 {GUI_EXE} again, or download the new version from {PAGE}."
+            )));
+        }
         let found = match cfg!(windows) {
             true => exe
                 .parent()
@@ -148,6 +168,12 @@ fn appimage(appimage: Option<OsString>, appdir: Option<OsString>, exe: &Path) ->
     mounted.then(|| appimage.map(PathBuf::from)).flatten()
 }
 
+/// `exe` is still named as one of [`EXES`] (any case).
+fn kept_its_name(exe: &Path) -> bool {
+    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+    EXES.iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
 /// `…/target/release` or `…/target/debug`: where cargo puts a build from source.
 fn cargo_build_dir(dir: &Path) -> bool {
     let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_ascii_lowercase());
@@ -160,8 +186,8 @@ fn cargo_build_dir(dir: &Path) -> bool {
 pub fn install(pkg: &Asset, sum: &Asset, to: &Install) -> Result<()> {
     let sums = get(&sum.url, None, SUMS_SECS)?;
     let expected = release::sha256_in(&String::from_utf8_lossy(&sums), &pkg.name)?;
-    let dl = new_download(to.dir(), &pkg.name)?;
-    let r = get(&pkg.url, Some(&dl), PACKAGE_SECS).and_then(|_| {
+    let (dl, file) = new_download(to.dir(), &pkg.name)?;
+    let r = get(&pkg.url, Some(file), PACKAGE_SECS).and_then(|_| {
         verify(&dl, &expected)?;
         match to {
             Install::Folder(dir) => replace_exes(dir, &dl),
@@ -172,12 +198,18 @@ pub fn install(pkg: &Asset, sum: &Asset, to: &Install) -> Result<()> {
     r
 }
 
-/// Creates `<name>.<pid>.flmm-update` in `dir`: a new file, never an existing one or a link.
-/// Created before curl runs so a folder fl-modman cannot write to is said plainly.
-fn new_download(dir: &Path, name: &str) -> Result<PathBuf> {
+/// Creates and opens `<name>.<pid>.flmm-update` in `dir`: a new file, never an existing one or
+/// a link (a leftover of the same name is removed first: the entry itself, not what a link
+/// points to). Created before curl runs so a folder fl-modman cannot write to is said plainly.
+fn new_download(dir: &Path, name: &str) -> Result<(PathBuf, File)> {
     let dl = dir.join(format!("{name}.{}{DOWNLOAD_EXT}", std::process::id()));
-    match OpenOptions::new().write(true).create_new(true).open(&dl) {
-        Ok(_) => Ok(dl),
+    let create = || OpenOptions::new().write(true).create_new(true).open(&dl);
+    let file = create().or_else(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => fs::remove_file(&dl).and_then(|()| create()),
+        _ => Err(e),
+    });
+    match file {
+        Ok(f) => Ok((dl, f)),
         Err(e) => Err(input(format!(
             "fl-modman can't write to {} ({e}). Move it to a folder you own, or download the \
              new version from {PAGE}.",
@@ -224,7 +256,7 @@ fn old_path(dst: &Path) -> PathBuf {
 pub fn replace_exes(dir: &Path, zip: &Path) -> Result<()> {
     let pairs: Vec<(PathBuf, PathBuf)> = EXES
         .iter()
-        .map(|n| (dir.join(format!("{n}.flmm-new")), dir.join(n)))
+        .map(|n| (dir.join(format!("{n}{NEW_EXT}")), dir.join(n)))
         .collect();
     let r = extract_exes(zip, &pairs).and_then(|()| swap(&pairs));
     pairs.iter().for_each(|(new, _)| drop(fs::remove_file(new)));
@@ -337,14 +369,17 @@ fn restore_or_remove_old(dir: &Path) {
     }
 }
 
-/// Every `fl-modman-*.flmm-update` in `dir`, whichever process left it.
+/// Every `fl-modman-*.flmm-update` (a download) and `fl-modman*.flmm-new` (an exe taken out of
+/// the zip) in `dir`, whichever process left it.
 fn remove_downloads(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with("fl-modman-") && name.ends_with(DOWNLOAD_EXT) {
+        let download = name.starts_with("fl-modman-") && name.ends_with(DOWNLOAD_EXT);
+        let unpacked = EXES.iter().any(|n| name == format!("{n}{NEW_EXT}"));
+        if download || unpacked {
             let _ = fs::remove_file(e.path());
         }
     }
@@ -513,25 +548,50 @@ mod tests {
         for n in stale {
             fs::write(d.join(n), "partial").unwrap();
         }
+        fs::write(d.join("fl-modman-gui.exe.flmm-new"), "half unpacked").unwrap();
         fs::write(d.join("notes.flmm-update"), "not ours").unwrap();
+        fs::write(d.join("notes.flmm-new"), "not ours").unwrap();
         fs::write(d.join("fl-modman.exe"), "cli").unwrap();
         remove_downloads(&d);
         assert!(stale.iter().all(|n| !d.join(n).exists()));
-        assert!(d.join("notes.flmm-update").exists() && d.join("fl-modman.exe").exists());
+        assert!(!d.join("fl-modman-gui.exe.flmm-new").exists());
+        let kept = ["notes.flmm-update", "notes.flmm-new", "fl-modman.exe"];
+        assert!(kept.iter().all(|n| d.join(n).exists()));
         fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
-    fn a_download_never_reuses_an_existing_file() {
+    fn a_download_is_a_new_file_and_a_leftover_is_replaced_not_followed() {
         let d = scratch("newdl");
-        let dl = new_download(&d, "pkg").unwrap();
+        let (dl, mut f) = new_download(&d, "pkg").unwrap();
         assert!(dl.ends_with(format!("pkg.{}.flmm-update", std::process::id())));
-        // Already there (or a link planted there): refused, and left alone.
-        fs::write(&dl, "someone else's").unwrap();
-        let err = new_download(&d, "pkg").unwrap_err().to_string();
-        assert!(err.contains("can't write to"), "{err}");
-        assert_eq!(read(&dl), "someone else's");
+        f.write_all(b"partial").unwrap();
+        drop(f);
+        // A leftover of the same name: removed, and the download starts empty.
+        let (again, f) = new_download(&d, "pkg").unwrap();
+        assert_eq!(again, dl);
+        assert_eq!(f.metadata().unwrap().len(), 0);
+        drop(f);
+        // A link planted there: the link goes, what it points to is not written.
+        #[cfg(unix)]
+        {
+            fs::remove_file(&dl).unwrap();
+            fs::write(d.join("victim"), "keep me").unwrap();
+            std::os::unix::fs::symlink(d.join("victim"), &dl).unwrap();
+            let (_, mut f) = new_download(&d, "pkg").unwrap();
+            f.write_all(b"download").unwrap();
+            assert_eq!(read(&d.join("victim")), "keep me");
+            assert!(!fs::symlink_metadata(&dl).unwrap().file_type().is_symlink());
+        }
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_renamed_exe_is_not_an_install_that_updates_itself() {
+        assert!(kept_its_name(Path::new("C:/Games/fl-modman-gui.exe")));
+        assert!(kept_its_name(Path::new("C:/Games/FL-Modman.EXE")));
+        assert!(!kept_its_name(Path::new("C:/Games/modman.exe")));
+        assert!(!kept_its_name(Path::new("C:/Games/fl-modman-gui (1).exe")));
     }
 
     #[test]
