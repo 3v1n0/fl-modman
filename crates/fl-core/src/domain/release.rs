@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::error::{Result, input};
 
-/// The only URLs the update channel fetches start with one of these.
+/// The update channel fetches only URLs under these two, and [`PAGE`] itself.
 pub const API: &str = "https://api.github.com/repos/NoRoboto/fl-modman/";
 pub const DOWNLOADS: &str = "https://github.com/NoRoboto/fl-modman/releases/download/";
 /// Where a player downloads a release by hand.
@@ -50,13 +50,19 @@ impl Release {
 
 /// The release tag in the `location` header of `headers` (curl `-I` on [`PAGE`]), when it is ours.
 pub fn tag_in_redirect(headers: &str) -> Option<&str> {
-    let location = headers.lines().find_map(|l| {
-        let (name, value) = l.split_once(':')?;
-        name.trim()
-            .eq_ignore_ascii_case("location")
-            .then(|| value.trim())
-    })?;
-    let tag = location.strip_prefix(TAGS)?;
+    let mut location = None;
+    for line in headers.lines() {
+        // A proxy's own answer comes first: only the last block is the page's.
+        if line.starts_with("HTTP/") {
+            location = None;
+        } else if location.is_none()
+            && let Some((name, value)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("location")
+        {
+            location = Some(value.trim());
+        }
+    }
+    let tag = location?.strip_prefix(TAGS)?;
     parse_version(tag).map(|_| tag)
 }
 
@@ -206,6 +212,12 @@ mod tests {
         assert_eq!(tag_in_redirect(ok), Some("v0.5.0"));
         let lower = "location: https://github.com/NoRoboto/fl-modman/releases/tag/v1.2.3\n";
         assert_eq!(tag_in_redirect(lower), Some("v1.2.3"));
+        let proxy = "HTTP/1.1 200 Connection established\r\nLocation: https://github.com/NoRoboto/fl-modman/releases/tag/v99.0.0\r\n\r\n";
+        assert_eq!(tag_in_redirect(&format!("{proxy}{ok}")), Some("v0.5.0"));
+        assert_eq!(
+            tag_in_redirect(&format!("{proxy}HTTP/2 200 \r\n\r\n")),
+            None
+        );
         for bad in [
             "HTTP/2 200 \r\n\r\n",
             "location: https://github.com/other/fl-modman/releases/tag/v9.9.9\r\n",

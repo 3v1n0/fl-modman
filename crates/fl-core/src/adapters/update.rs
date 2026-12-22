@@ -96,9 +96,14 @@ pub fn latest(max_secs: u64) -> Result<Release> {
 /// The latest release's tag, read from where the release page redirects to.
 fn latest_tag(max_secs: u64) -> Option<String> {
     let mut c = curl_base(max_secs);
-    c.arg("-I").arg(PAGE).stdout(Stdio::piped());
+    c.args(["-I", "--suppress-connect-headers"]).arg(PAGE);
+    c.stdout(Stdio::piped());
     match run(&mut c, &NEVER) {
-        Ok(Ran::Exit { stdout, .. }) => {
+        Ok(Ran::Exit {
+            code: Some(0),
+            stdout,
+            ..
+        }) => {
             let headers = String::from_utf8_lossy(&stdout);
             release::tag_in_redirect(&headers).map(str::to_owned)
         }
@@ -116,7 +121,7 @@ fn by_tag(tag: &str, max_secs: u64) -> std::result::Result<Release, Fetch> {
     let url = format!("{}{tag}/{sum}", release::DOWNLOADS);
     match get(&url, None, max_secs, &NEVER) {
         Ok(_) => Ok(release::known(tag, &[name, sum])),
-        // No such file: not a release this copy installs.
+        // GitHub refused the file (404 as a rule): the player is sent to the page.
         Err(Fetch::Exit(Some(22))) => Ok(release::known(tag, &[])),
         Err(e) => Err(e),
     }

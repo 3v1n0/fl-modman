@@ -51,7 +51,11 @@ and the CLI check, 60 s for the `.sha256`, 1800 s for the package. curl runs as 
 is killed when the download is cancelled; it writes to its standard output and never gets a file path, so a path
 it cannot spell or a link planted at it cannot matter. Only URLs under
 `https://api.github.com/repos/NoRoboto/fl-modman/` and `https://github.com/NoRoboto/fl-modman/releases/download/`
-are fetched, and a download URL is built here as `<downloads>/<tag>/<asset name>` from the tag (it must be
+are fetched, plus the page `https://github.com/NoRoboto/fl-modman/releases/latest` when the API does not answer
+(it allows 60 requests an hour per address): curl asks for its headers only (`-I --suppress-connect-headers`, no
+redirect followed), must exit 0, and the `location` of the last header block must be
+`…/releases/tag/vX.Y.Z`, so a proxy's own headers cannot name a version. The release is then offered for install
+only when this platform's `.sha256` is there; otherwise the player is sent to the page. A download URL is built here as `<downloads>/<tag>/<asset name>` from the tag (it must be
 `vX.Y.Z`) and the name this build expects; the release only has to list that name. GitHub's
 `browser_download_url` is never given to curl: curl resolves `%2e%2e` like `..`, so such a URL could leave the
 release folder.
