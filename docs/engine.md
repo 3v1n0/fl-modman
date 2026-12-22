@@ -209,6 +209,10 @@ v0.3.0 and v0.4.x did not write `format`: a `state.toml` without it gets the sch
   hashes, nothing is rehashed.
 - A workspace whose `format` is newer than the app is refused before anything is written: "this workspace was
   written by a newer fl-modman (format N); update fl-modman". The GUI shows the same error.
+- A workspace that is already open is not saved over a newer one either (`Workspace::save`): when the `format`
+  in the `state.toml` on disk is above this build's (after an update, the new fl-modman migrated it while the old
+  one was still open), saving fails with "This workspace was updated by a newer fl-modman. Restart fl-modman." A
+  missing or unreadable `state.toml` does not block saving.
 
 Rules for a change to any of these files:
 

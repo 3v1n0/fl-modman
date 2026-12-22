@@ -147,6 +147,47 @@ fn a_workspace_from_a_newer_fl_modman_is_refused_untouched() {
 }
 
 #[test]
+fn an_open_workspace_a_newer_fl_modman_migrated_is_not_saved_over() {
+    let (_, mut ws) = lab("migrate-save-newer");
+    let path = ws.dir.join("state.toml");
+    ws.state.disabled.insert("some-mod".into());
+    ws.save().unwrap();
+    // The newer fl-modman (after an update, this one still open) rewrote the state.
+    let state = fs::read_to_string(&path).unwrap();
+    let current = format!("format = {FORMAT}\n");
+    assert!(state.starts_with(&current), "{state}");
+    let newer = state.replacen(&current, "format = 99\nadded_by_99 = true\n", 1);
+    fs::write(&path, &newer).unwrap();
+    let before = tree(&ws.dir);
+    ws.state.disabled.clear();
+    let err = ws.save().unwrap_err().to_string();
+    assert_eq!(
+        err,
+        "This workspace was updated by a newer fl-modman. Restart fl-modman."
+    );
+    assert_eq!(tree(&ws.dir), before, "nothing written");
+    assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+    // A state file that is missing, unreadable or without `format` does not block saving.
+    for on_disk in [
+        None,
+        Some("{ not toml"),
+        Some("format = \"two\"\n"),
+        Some("mods = []\n"),
+    ] {
+        match on_disk {
+            Some(text) => fs::write(&path, text).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+        ws.save().unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.starts_with(&current), "{on_disk:?}: {saved}");
+    }
+    // The current format, or an older one, saves as before.
+    fs::write(&path, "format = 1\n").unwrap();
+    ws.save().unwrap();
+}
+
+#[test]
 fn a_new_workspace_is_written_in_the_current_format() {
     let (_, ws) = lab("migrate-new");
     let state = fs::read_to_string(ws.dir.join("state.toml")).unwrap();

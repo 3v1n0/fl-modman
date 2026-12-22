@@ -73,6 +73,16 @@ pub(super) fn run(dir: &Path) -> Result<()> {
     }
 }
 
+/// The `format` in the `state.toml` at `path`; `None` when it has none or cannot be read.
+pub(super) fn on_disk(path: &Path) -> Option<u32> {
+    #[derive(Deserialize)]
+    struct Stored {
+        format: Option<u32>,
+    }
+    let text = fs::read_to_string(path).ok()?;
+    toml::from_str::<Stored>(&text).ok()?.format
+}
+
 /// The format of a workspace that does not record one: its base snapshot's schema (1 or 2).
 fn detect(dir: &Path, state: &toml::Table) -> Result<u32> {
     #[derive(Deserialize)]
