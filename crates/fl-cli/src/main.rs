@@ -495,32 +495,26 @@ fn doctor(home: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Time limit of `fl-modman update`'s check, in seconds.
+const UPDATE_CHECK_SECS: u64 = 30;
+
 /// Compares this version with GitHub's latest release; with `yes` installs a newer one.
 fn update(yes: bool) -> Result<()> {
-    use fl_core::release::{Platform, pick};
+    use fl_core::release::{Platform, offer};
     use fl_core::update::{CURRENT, Install, install, latest};
-    let r = latest(30)?;
-    println!("this fl-modman {CURRENT}\nlatest release {}", r.tag_name);
-    if !r.newer_than(CURRENT) {
-        println!("up to date");
+    let r = latest(UPDATE_CHECK_SECS)?;
+    let Some((pkg, sum)) = offer(&r, CURRENT, Platform::current())? else {
+        println!("fl-modman {CURRENT} is up to date");
         return Ok(());
-    }
-    let platform =
-        Platform::current().ok_or_else(|| input("no release is built for this system"))?;
-    let (pkg, sum) = pick(&r, platform)?;
+    };
+    let version = r.version();
     if !yes {
-        println!(
-            "fl-modman {} is out; re-run with --yes to install it",
-            r.version()
-        );
+        println!("fl-modman {CURRENT} → {version} is available; re-run with --yes to install");
         return Ok(());
     }
     let to = Install::current()?;
-    println!("downloading {}…", pkg.name);
+    println!("Downloading fl-modman {version}…");
     install(&pkg, &sum, &to)?;
-    println!(
-        "fl-modman {} is installed; restart fl-modman to use it",
-        r.version()
-    );
+    println!("fl-modman {version} is installed; restart fl-modman to use it");
     Ok(())
 }

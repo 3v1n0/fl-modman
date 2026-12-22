@@ -7,12 +7,15 @@ use std::path::Path;
 use eframe::egui::Ui;
 use fl_core::Result;
 use fl_core::error::input;
-use fl_core::release::{Asset, Platform, pick};
+use fl_core::release::{Asset, PAGE, Platform, offer};
 use fl_core::update::{self, CURRENT, Install};
 
 use crate::app::{Act, App, Job};
 use crate::nav::Nav;
 use crate::ui::{self, Row};
+
+/// Time limit of the check, in seconds: at start it must not keep a player waiting.
+const CHECK_SECS: u64 = 5;
 
 /// What the app knows about the latest release.
 #[derive(Clone, Default)]
@@ -20,7 +23,7 @@ pub enum Latest {
     #[default]
     Unknown,
     Checking,
-    UpToDate(String),
+    UpToDate,
     Newer {
         version: String,
         pkg: Asset,
@@ -56,14 +59,15 @@ impl Default for Updates {
 pub fn check(app: &mut App) {
     app.updates.latest = Latest::Checking;
     app.updates.job = Some(Job::spawn(&app.ctx, "", || {
-        let r = update::latest(5)?;
-        if !r.newer_than(CURRENT) {
-            return Ok(Latest::UpToDate(r.tag_name));
-        }
-        let platform = Platform::current().ok_or_else(|| input("no release for this system"))?;
-        let (pkg, sum) = pick(&r, platform)?;
-        let version = r.version().into();
-        Ok(Latest::Newer { version, pkg, sum })
+        let r = update::latest(CHECK_SECS)?;
+        Ok(match offer(&r, CURRENT, Platform::current())? {
+            None => Latest::UpToDate,
+            Some((pkg, sum)) => Latest::Newer {
+                version: r.version().into(),
+                pkg,
+                sum,
+            },
+        })
     }));
 }
 
@@ -96,9 +100,7 @@ fn arrived(app: &mut App, r: Result<Latest>, installable: bool) {
         if installable {
             app.updates.offer = true;
         } else if !app.has_banner() {
-            let msg =
-                format!("fl-modman {version} is available: github.com/NoRoboto/fl-modman/releases");
-            app.info(msg);
+            app.info(format!("fl-modman {version} is available: {PAGE}"));
         }
     }
 }
@@ -115,12 +117,12 @@ pub fn card(ui: &mut Ui, nav: &mut Nav, u: &mut Updates) -> Option<Press> {
         let status = match &u.latest {
             Latest::Unknown => "not checked yet".into(),
             Latest::Checking => "checking GitHub…".into(),
-            Latest::UpToDate(tag) => format!("latest release {tag}: up to date"),
-            Latest::Newer { version, .. } => format!("fl-modman {version} is out"),
+            Latest::UpToDate => "up to date".into(),
+            Latest::Newer { version, .. } => format!("{version} is available"),
             Latest::Installed(v) => format!("{v} is installed: restart fl-modman to use it"),
-            Latest::Failed(e) => format!("could not check: {e}"),
+            Latest::Failed(e) => e.clone(),
         };
-        ui.add(eframe::egui::Label::new(format!("This version {CURRENT} · {status}")).wrap());
+        ui.add(eframe::egui::Label::new(format!("fl-modman {CURRENT} · {status}")).wrap());
         let on = ["off", "on"][usize::from(u.at_start)];
         if ui::stepper(ui, nav, "Check for new versions at start", on, false) != 0 {
             u.at_start = !u.at_start;
@@ -131,7 +133,7 @@ pub fn card(ui: &mut Ui, nav: &mut Nav, u: &mut Updates) -> Option<Press> {
                 let row = Row::new(format!("Update now to {version}"), "");
                 row.nav(ui, nav).then_some(Press::Update)
             }
-            Latest::Unknown | Latest::UpToDate(_) | Latest::Failed(_) => Row::new("Check now", "")
+            Latest::Unknown | Latest::UpToDate | Latest::Failed(_) => Row::new("Check now", "")
                 .nav(ui, nav)
                 .then_some(Press::Check),
             Latest::Checking | Latest::Installed(_) => None,
@@ -148,25 +150,17 @@ pub fn pressed(app: &mut App, p: Press) {
 }
 
 fn ask(app: &mut App) {
-    let Latest::Newer { version, pkg, .. } = &app.updates.latest else {
+    let Latest::Newer { version, .. } = &app.updates.latest else {
         return;
     };
-    let to = match Install::current() {
-        Ok(to) => to,
-        Err(e) => return app.error(e.to_string()),
-    };
-    let what = match &to {
-        Install::Folder(d) => format!("fl-modman.exe and fl-modman-gui.exe in {}", d.display()),
-        Install::AppImage(p) => p.display().to_string(),
-    };
+    if let Err(e) = Install::current() {
+        return app.error(e.to_string());
+    }
     let body = format!(
-        "fl-modman {version} is available (you have {CURRENT}).\n\
-         Do you want to update now?\n\n\
-         fl-modman downloads {} from GitHub, checks it against the release's SHA-256 and\n\
-         then replaces {what}.\n\
-         If anything fails, this version stays as it is. Your mods, the workspace and the game\n\
-         are not touched. Restart fl-modman afterwards to use the new version.",
-        pkg.name
+        "fl-modman {version} is available (you have {CURRENT}). Update now?\n\n\
+         The new version is downloaded from GitHub and checked before it replaces this one. If \
+         anything fails, nothing changes. Your mods, workspace and game are not touched. \
+         Restart fl-modman afterwards."
     );
     app.ask(
         "A new version is available",
@@ -197,15 +191,17 @@ pub fn install(app: &mut App) {
     });
 }
 
-/// Starts the new GUI with this one's arguments; the caller then closes this window.
+/// Starts the new GUI with no arguments (it reopens the last workspace and picks fullscreen by
+/// itself) and this one's environment; the caller then closes this window.
 pub fn relaunch(gui: &Path) -> Result<()> {
-    let args = std::env::args_os().skip(1);
-    match std::process::Command::new(gui).args(args).spawn() {
+    match std::process::Command::new(gui).spawn() {
         Ok(_) => Ok(()),
-        Err(e) => Err(input(format!(
-            "could not start {}: {e}; start fl-modman again yourself",
-            gui.display()
-        ))),
+        Err(e) => {
+            eprintln!("update: could not start {}: {e}", gui.display());
+            Err(input(format!(
+                "Couldn't start the new version ({e}). Start fl-modman again yourself."
+            )))
+        }
     }
 }
 
@@ -227,25 +223,38 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_release_is_asked_when_installable_else_a_banner_and_a_failure_stays_quiet() {
+    fn a_newer_release_is_asked_when_this_install_can_update_itself() {
         let mut app = App::default();
-        arrived(&mut app, Ok(Latest::UpToDate("v0.4.3".into())), true);
+        arrived(&mut app, Ok(Latest::UpToDate), true);
         assert!(!app.has_banner() && !app.updates.offer);
-        arrived(&mut app, Err(input("offline")), true);
-        assert!(
-            !app.has_banner(),
-            "a failed check is not shown on the banner"
-        );
-        assert!(matches!(app.updates.latest, Latest::Failed(_)));
-        // This install can update itself: the question waits for a free screen.
+        // The question waits for a free screen.
         arrived(&mut app, newer(), true);
         assert!(app.updates.offer && !app.has_banner());
         assert!(matches!(app.updates.latest, Latest::Newer { .. }));
-        // It cannot (a source build): a note on the banner instead.
+    }
+
+    #[test]
+    fn a_newer_release_is_a_banner_when_this_install_cannot_update_itself() {
         let mut app = App::default();
         arrived(&mut app, newer(), false);
-        assert!(app.has_banner() && !app.updates.offer);
-        // An error on the banner is never replaced by the update news.
+        assert!(!app.updates.offer);
+        let text = app.banner_text().unwrap_or_default();
+        assert!(
+            text.contains("9.9.9 is available") && text.contains(PAGE),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_failed_check_stays_off_the_banner() {
+        let mut app = App::default();
+        arrived(&mut app, Err(input("offline")), true);
+        assert!(!app.has_banner() && !app.updates.offer);
+        assert!(matches!(app.updates.latest, Latest::Failed(_)));
+    }
+
+    #[test]
+    fn an_error_on_the_banner_is_not_replaced_by_the_update_news() {
         let mut app = App::default();
         app.error("disk full");
         arrived(&mut app, newer(), false);
