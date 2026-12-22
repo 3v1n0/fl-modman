@@ -88,6 +88,22 @@ installed (base)" card opens with A, one row per item).
    picker), then **Rendering (in-game options)** from `GRAPHICS000000` (preset first; changing any other field shows
    the preset as `custom` at once, choosing a preset sets every field). One Save writes both files, each with a
    backup, after a confirm, refused while the game runs; plus the Proton launch-options diagnostic (read only).
+   The **Updates** card (after Look, `updates.rs`) shows where this copy stands ("You have X · up to date",
+   "You have X · Y is available", "Y is installed · restart to use it", "You have X · checking…", or the plain
+   error), the "Check for new versions at start" stepper (default on) and always at least one row, so the focus
+   never falls onto the next card: **Checking…** (muted, does nothing) during a check, **Check now** (30 s; the
+   check at start takes 5 s at most), **Update now to Y** with **Check now** under it, or **Restart now** once
+   installed. A newer release found by a check opens the question "A new version is available" (**Later** /
+   **Update now**, starting on Later) once per version (**Later** is remembered; the card still offers it), only
+   when the player is in the middle of nothing (no job, question, interrupted apply, drift screen, move mode,
+   digit picker, folder browser or Add mod screen), and it takes no input for 0.7 s. The download is a job with
+   "About 12 MB. Nothing changes until it is complete." that B (or its Cancel button) cancels ("Update cancelled.
+   Nothing was changed."); a window close is refused until the job ends and cancels the download. Then
+   "fl-modman Y is installed" (**Later** / **Restart now**, no input for 0.7 s after the job), which warns about
+   unsaved Game settings edits when there are any; the job does
+   not reload the screen, so they are still there after **Later**. A copy that cannot update itself, or a release
+   it cannot install, shows `fl-modman Y is available: <releases page>` on the banner (unless a message is
+   showing) and, for the release, on the card.
 6. **Storage**: measured on a background thread when the tab opens and after Free, never per frame
    (`Workspace::usage`, stat only). A ⚠ line when the workspace and the game are on different filesystems, a
    compact Workspace card (two text lines: mods, only in the workspace, originals, history, staging leftovers, total;
@@ -120,4 +136,5 @@ installed (base)" card opens with A, one row per item).
 | `theme.rs` | fonts, backdrop photograph, score bug, pad glyphs, background choice |
 | `formation.rs` | My mods board: unapplied changes, token fit, short names |
 | `widgets.rs` | numeric picker, folder browser |
+| `updates.rs` | the start-up release check, the Updates card, install job and restart |
 | `pick.rs`, `mods.rs`, `add.rs`, `history.rs`, `settings.rs`, `storage.rs`, `logs.rs` | the seven screens |

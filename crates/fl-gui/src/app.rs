@@ -157,15 +157,29 @@ pub enum Act {
     SaveSettings,
     /// The listed mod ids and orphan folders, and whether staging/ was listed.
     Free(Vec<String>, bool),
+    /// Download and install the newer release.
+    Update,
+    /// Start this GUI (the updated one) and quit.
+    Restart(PathBuf),
     Quit,
 }
 
 pub struct Confirm {
     title: String,
     body: String,
+    /// The first button's label.
+    pub no: String,
     yes: String,
     act: Act,
     back_focus: usize,
+    /// No input counts before this time (a question that came up unasked).
+    pub quiet_until: Option<Instant>,
+}
+
+impl Confirm {
+    fn quiet(&self) -> bool {
+        self.quiet_until.is_some_and(|t| Instant::now() < t)
+    }
 }
 
 /// The home folder (`$HOME`, or the user profile on Windows), where detection and the folder
@@ -200,6 +214,7 @@ pub struct App {
     pub settings: settings::Settings,
     pub storage: storage::Storage,
     pub logs: crate::logs::Logs,
+    pub updates: crate::updates::Updates,
     backdrop: crate::theme::Backdrop,
     /// The background photograph (index into [`crate::theme::BACKGROUNDS`]).
     pub bg: usize,
@@ -226,6 +241,9 @@ impl App {
             _ => pick::detect(&mut app),
         }
         crate::ui::set_palette(app.palette);
+        if app.updates.at_start {
+            crate::updates::check_at_start(&mut app);
+        }
         app
     }
 
@@ -258,15 +276,22 @@ impl App {
     }
 
     pub fn ask(&mut self, title: &str, body: String, yes: &str, act: Act) {
+        self.question(title, body, yes, act);
+    }
+
+    /// [`App::ask`], returning the question so its first button and quiet time can be set.
+    pub fn question(&mut self, title: &str, body: String, yes: &str, act: Act) -> &mut Confirm {
         let (title, yes, back_focus) = (title.into(), yes.into(), self.nav.focus);
-        self.confirm = Some(Confirm {
+        self.nav.reset();
+        self.confirm.insert(Confirm {
             title,
             body,
+            no: "Cancel".into(),
             yes,
             act,
             back_focus,
-        });
-        self.nav.reset();
+            quiet_until: None,
+        })
     }
 
     pub fn info(&mut self, msg: impl Into<String>) {
@@ -275,6 +300,27 @@ impl App {
 
     pub fn error(&mut self, msg: impl Into<String>) {
         self.banner = Some((msg.into(), true));
+    }
+
+    pub fn has_banner(&self) -> bool {
+        self.banner.is_some()
+    }
+
+    /// A question is on screen, or a job runs: not the moment for another question.
+    pub fn occupied(&self) -> bool {
+        self.confirm.is_some() || self.busy.is_some()
+    }
+
+    /// Nothing the player is in the middle of: the moment for a question nobody asked for.
+    pub fn idle(&self) -> bool {
+        let picking = self.pick.browsing() || self.ws.is_some() && self.tab == Tab::Add;
+        let midway = self.pending.is_some() || self.drift.is_some() || self.mods.moving;
+        !(self.occupied() || picking || midway || self.editing_digits())
+    }
+
+    #[cfg(test)]
+    pub fn banner_text(&self) -> Option<&str> {
+        self.banner.as_ref().map(|b| b.0.as_str())
     }
 
     /// Saves the mod list after an edit and schedules a conflict analysis.
@@ -306,6 +352,10 @@ impl App {
     }
 
     fn finish(&mut self, r: Result<Then>) {
+        // The update touches no workspace: nothing is re-read, unsaved settings edits stay.
+        if self.updates.installing() {
+            return crate::updates::finished(self, r);
+        }
         self.nav.reset();
         match r {
             Ok(then) => then(self),
@@ -363,6 +413,11 @@ impl App {
             }),
             Act::SaveSettings => settings::save(self),
             Act::Free(ids, staging) => storage::free(self, ids, staging),
+            Act::Update => crate::updates::install(self),
+            Act::Restart(gui) => match crate::updates::relaunch(&gui) {
+                Ok(()) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => self.error(e.to_string()),
+            },
             Act::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -499,15 +554,22 @@ impl App {
         ui.heading(&c.title);
         ui.add_space(S2);
         ui::body(ui, |ui| ui::card(ui, "", |ui| ui.monospace(&c.body)));
-        // Deleting files starts on Cancel.
-        let focus = usize::from(!matches!(c.act, Act::Free(..)));
-        let pressed = ui::actions_focus(ui, &mut self.nav, &["Cancel", &c.yes], focus);
+        // Deleting files starts on Cancel, and so does the update question (it comes up unasked).
+        let focus = usize::from(!matches!(c.act, Act::Free(..) | Act::Update));
+        let pressed = ui::actions_focus(ui, &mut self.nav, &[&c.no, &c.yes], focus);
+        if c.quiet() {
+            // A tap counts no more than a key, and must not leave the focus on its button.
+            self.nav.set_focus(focus);
+            return self.ctx.request_repaint_after(Duration::from_millis(100));
+        }
         let yes = pressed == Some(1);
         if yes || back || pressed.is_some() {
             let c = self.confirm.take().expect("confirm shown");
             self.nav.set_focus(c.back_focus);
-            if yes {
-                self.act(c.act);
+            match (yes, c.act) {
+                (true, act) => self.act(act),
+                (false, Act::Update) => crate::updates::declined(self),
+                (false, _) => {}
             }
         }
     }
@@ -516,6 +578,7 @@ impl App {
     pub fn hints(&self) -> Vec<Hint> {
         let (ud, lr) = ("⏶⏷", "◀▶");
         let mut h: Vec<Hint> = match (&self.ws, self.tab) {
+            _ if self.updates.installing() => return vec![(B, "Cancel")],
             _ if self.busy.is_some() => return Vec::new(),
             _ if self.confirm.is_some() => return vec![(A, "Select"), (B, "Cancel")],
             (None, _) if self.pick.browsing() => vec![(A, "Open"), (B, "Up one folder")],
@@ -567,6 +630,7 @@ impl App {
                 ui.label(&job.label);
                 let s = job.started.elapsed().as_secs();
                 ui.weak(format!("{}:{:02}", s / 60, s % 60));
+                crate::updates::overlay(ui, &mut self.nav, &self.updates);
             });
             self.ctx.request_repaint_after(Duration::from_millis(500));
             return;
@@ -612,8 +676,22 @@ impl eframe::App for App {
             self.finish(r);
         }
         self.analyze();
-        let busy = self.busy.is_some();
-        self.nav.begin(if busy { Vec::new() } else { actions });
+        crate::updates::poll(self);
+        // A close while the update swaps the exes could leave none: it cancels the download.
+        if self.updates.installing() && self.ctx.input(|i| i.viewport().close_requested()) {
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.updates.cancel_download();
+        }
+        let quiet = self.confirm.as_ref().is_some_and(Confirm::quiet);
+        self.nav
+            .begin(match (self.busy.is_some(), self.updates.installing()) {
+                _ if quiet => Vec::new(),
+                (false, _) => actions,
+                // B cancels the download.
+                (true, true) => actions.into_iter().filter(|a| *a == Action::Back).collect(),
+                (true, false) => Vec::new(),
+            });
         if self.nav.take(Action::Background) {
             self.bg = (self.bg + 1) % crate::theme::BACKGROUNDS.len();
             crate::theme::save_background(self.bg);
@@ -680,6 +758,20 @@ mod tests {
     fn hint_text(h: &[Hint]) -> String {
         let parts: Vec<String> = h.iter().map(|(k, v)| format!("{k} {v}")).collect();
         parts.join("    ")
+    }
+
+    #[test]
+    fn a_question_says_cancel_and_takes_input_at_once_unless_told_otherwise() {
+        let mut app = App::default();
+        app.ask("Quit?", String::new(), "Quit", Act::Quit);
+        let c = app.confirm.as_ref().unwrap();
+        assert_eq!((c.no.as_str(), c.quiet()), ("Cancel", false));
+        let c = app.question("Update?", String::new(), "Update now", Act::Update);
+        c.no = "Later".into();
+        c.quiet_until = Some(Instant::now() + Duration::from_secs(3600));
+        assert!(c.quiet());
+        c.quiet_until = Some(Instant::now() - Duration::from_millis(1));
+        assert!(!c.quiet() && c.no == "Later");
     }
 
     #[test]

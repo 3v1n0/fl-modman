@@ -17,6 +17,7 @@ mod settings;
 mod storage;
 mod theme;
 mod ui;
+mod updates;
 mod widgets;
 
 use std::path::PathBuf;
@@ -30,6 +31,7 @@ Workspace: -w, else $FL_MODMAN, else <game>/../fl-modman for the picked game.
 Scale: FL_MODMAN_SCALE (pixels per point, default 1.6).";
 
 fn main() -> eframe::Result<()> {
+    fl_core::update::remove_leftovers();
     let mut ws = std::env::var_os("FL_MODMAN").map(PathBuf::from);
     let (mut args, mut fullscreen) = (std::env::args().skip(1), None);
     while let Some(a) = args.next() {

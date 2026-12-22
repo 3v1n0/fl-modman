@@ -129,7 +129,14 @@ impl Workspace {
     }
 
     pub fn save(&self) -> Result<()> {
-        write_toml(&self.dir.join("state.toml"), &self.state)
+        let path = self.dir.join("state.toml");
+        // A newer fl-modman migrated the workspace while this one had it open.
+        if migrate::on_disk(&path).is_some_and(|f| f > migrate::FORMAT) {
+            return Err(input(
+                "This workspace was updated by a newer fl-modman. Restart fl-modman.",
+            ));
+        }
+        write_toml(&path, &self.state)
     }
 
     fn save_base(&mut self, snap: &Snapshot) -> Result<()> {
