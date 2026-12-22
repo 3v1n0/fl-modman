@@ -24,8 +24,7 @@ struct Cli {
     /// Workspace folder [default: $FL_MODMAN; for init: <game-dir>/../fl-modman]
     #[arg(short, long, global = true)]
     workspace: Option<PathBuf>,
-    /// Write the changes (apply, rollback, remove --disabled, update); without it only the plan
-    /// is shown.
+    /// Write the changes (apply, rollback, remove --disabled, update); else only show the plan.
     #[arg(long, global = true)]
     yes: bool,
     #[command(subcommand)]
@@ -125,7 +124,11 @@ enum Cmd {
     /// Check the Proton launch options FL27 needs.
     Doctor,
     /// Show this version and the latest release on GitHub; with --yes install a newer one.
-    Update,
+    Update {
+        /// Install exactly this release with --yes, also an older one or a pre-release.
+        #[arg(long, value_name = "vX.Y.Z")]
+        tag: Option<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -148,7 +151,7 @@ fn run(cli: Cli) -> Result<()> {
     let (cmd, mut ws) = match (cli.cmd, dir) {
         (Cmd::Detect { all }, _) => return detect_cmd(&home, all),
         (Cmd::Doctor, _) => return doctor(&home),
-        (Cmd::Update, _) => return update(cli.yes),
+        (Cmd::Update { tag }, _) => return update(cli.yes, tag),
         (Cmd::Init { game_dir, prefix }, dir) => return init(&game_dir, prefix, dir),
         (_, None) => return Err(input("pass --workspace <dir> or set FL_MODMAN")),
         (cmd, Some(dir)) => (cmd, Workspace::open(&dir)?),
@@ -310,7 +313,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Detect { .. }
         | Cmd::Doctor
-        | Cmd::Update
+        | Cmd::Update { .. }
         | Cmd::Init { .. }
         | Cmd::Recover { .. }
         | Cmd::Usage => {
@@ -498,23 +501,45 @@ fn doctor(home: &Path) -> Result<()> {
 /// Time limit of `fl-modman update`'s check, in seconds.
 const UPDATE_CHECK_SECS: u64 = 30;
 
-/// Compares this version with GitHub's latest release; with `yes` installs a newer one.
-fn update(yes: bool) -> Result<()> {
-    use fl_core::release::{Platform, offer};
-    use fl_core::update::{CURRENT, Install, install, latest};
-    let r = latest(UPDATE_CHECK_SECS)?;
-    let Some((pkg, sum)) = offer(&r, CURRENT, Platform::current())? else {
-        println!("fl-modman {CURRENT} is up to date");
-        return Ok(());
+/// Compares this version with GitHub's latest release, or takes `tag`; `yes` installs it.
+fn update(yes: bool, tag: Option<String>) -> Result<()> {
+    use fl_core::release::{Offer, PAGE, Platform, offer, pick};
+    use fl_core::update::{CURRENT, Install, install, latest, tagged};
+    let platform = Platform::current();
+    let d = match tag {
+        Some(tag) => {
+            let r = tagged(&tag, UPDATE_CHECK_SECS)?;
+            let platform = platform.ok_or_else(|| input("no release is built for this system"))?;
+            pick(&r, platform)?
+        }
+        None => match offer(&latest(UPDATE_CHECK_SECS)?, CURRENT, platform) {
+            Offer::Install(d) => d,
+            Offer::UpToDate => {
+                println!("fl-modman {CURRENT} is up to date");
+                return Ok(());
+            }
+            Offer::ByHand(version) => {
+                println!("fl-modman {version} is available: {PAGE}");
+                return Ok(());
+            }
+        },
     };
-    let version = r.version();
-    if !yes {
-        println!("fl-modman {CURRENT} → {version} is available; re-run with --yes to install");
-        return Ok(());
-    }
-    let to = Install::current()?;
+    let version = &d.version;
+    let to = match (Install::current(), yes) {
+        (Ok(to), true) => to,
+        (Ok(_), false) => {
+            println!("fl-modman {CURRENT} → {version} is available; re-run with --yes to install");
+            return Ok(());
+        }
+        // A copy that cannot update itself says so here, not only after `--yes`.
+        (Err(e), false) => {
+            println!("fl-modman {CURRENT} → {version} is available. {e}");
+            return Ok(());
+        }
+        (Err(e), true) => return Err(e),
+    };
     println!("Downloading fl-modman {version}…");
-    install(&pkg, &sum, &to)?;
-    println!("fl-modman {version} is installed; restart fl-modman to use it");
+    install(&d, &to, &std::sync::atomic::AtomicBool::new(false))?;
+    println!("fl-modman {version} is installed. If the GUI is open, restart it.");
     Ok(())
 }

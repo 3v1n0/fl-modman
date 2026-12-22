@@ -1,13 +1,11 @@
-//! Updates: the check for a newer release at start (a background thread, 5 s at most, silent
-//! when it fails), the "Updates" card of the settings screen, the confirmed install as a job and
-//! the restart into the new version.
+//! Updates: the release check at start, the "Updates" card, the install job and the restart.
 
 use std::path::Path;
 
 use eframe::egui::Ui;
 use fl_core::Result;
 use fl_core::error::input;
-use fl_core::release::{Asset, PAGE, Platform, offer};
+use fl_core::release::{Download, Offer, PAGE, Platform, offer};
 use fl_core::update::{self, CURRENT, Install};
 
 use crate::app::{Act, App, Job};
@@ -24,11 +22,9 @@ pub enum Latest {
     Unknown,
     Checking,
     UpToDate,
-    Newer {
-        version: String,
-        pkg: Asset,
-        sum: Asset,
-    },
+    Newer(Download),
+    /// Newer, but this copy cannot install it: the version to get from the releases page.
+    ByHand(String),
     /// Downloaded and swapped in; it runs after a restart.
     Installed(String),
     Failed(String),
@@ -60,13 +56,10 @@ pub fn check(app: &mut App) {
     app.updates.latest = Latest::Checking;
     app.updates.job = Some(Job::spawn(&app.ctx, "", || {
         let r = update::latest(CHECK_SECS)?;
-        Ok(match offer(&r, CURRENT, Platform::current())? {
-            None => Latest::UpToDate,
-            Some((pkg, sum)) => Latest::Newer {
-                version: r.version().into(),
-                pkg,
-                sum,
-            },
+        Ok(match offer(&r, CURRENT, Platform::current()) {
+            Offer::UpToDate => Latest::UpToDate,
+            Offer::Install(d) => Latest::Newer(d),
+            Offer::ByHand(version) => Latest::ByHand(version),
         })
     }));
 }
@@ -84,10 +77,7 @@ pub fn poll(app: &mut App) {
     }
 }
 
-/// A newer release: the question "update now?" when this install can update itself, else a
-/// note on the banner (unless a message is showing). A failure only goes to stderr and the
-/// card (no network is normal on a handheld).
-/// `installable`: this install can update itself ([`Install::current`]).
+/// The check's answer; `installable`: this install can update itself ([`Install::current`]).
 fn arrived(app: &mut App, r: Result<Latest>, installable: bool) {
     app.updates.latest = match r {
         Ok(l) => l,
@@ -96,12 +86,17 @@ fn arrived(app: &mut App, r: Result<Latest>, installable: bool) {
             Latest::Failed(e.to_string())
         }
     };
-    if let Latest::Newer { version, .. } = &app.updates.latest {
-        if installable {
+    let by_hand = match &app.updates.latest {
+        Latest::Newer(_) if installable => {
             app.updates.offer = true;
-        } else if !app.has_banner() {
-            app.info(format!("fl-modman {version} is available: {PAGE}"));
+            return;
         }
+        Latest::Newer(d) => &d.version,
+        Latest::ByHand(version) => version,
+        _ => return,
+    };
+    if !app.has_banner() {
+        app.info(format!("fl-modman {by_hand} is available: {PAGE}"));
     }
 }
 
@@ -118,7 +113,8 @@ pub fn card(ui: &mut Ui, nav: &mut Nav, u: &mut Updates) -> Option<Press> {
             Latest::Unknown => "not checked yet".into(),
             Latest::Checking => "checking GitHub…".into(),
             Latest::UpToDate => "up to date".into(),
-            Latest::Newer { version, .. } => format!("{version} is available"),
+            Latest::Newer(d) => format!("{} is available", d.version),
+            Latest::ByHand(version) => format!("{version} is available: {PAGE}"),
             Latest::Installed(v) => format!("{v} is installed: restart fl-modman to use it"),
             Latest::Failed(e) => e.clone(),
         };
@@ -129,13 +125,15 @@ pub fn card(ui: &mut Ui, nav: &mut Nav, u: &mut Updates) -> Option<Press> {
             crate::theme::save_update_check(u.at_start);
         }
         match &u.latest {
-            Latest::Newer { version, .. } => {
-                let row = Row::new(format!("Update now to {version}"), "");
+            Latest::Newer(d) => {
+                let row = Row::new(format!("Update now to {}", d.version), "");
                 row.nav(ui, nav).then_some(Press::Update)
             }
-            Latest::Unknown | Latest::UpToDate | Latest::Failed(_) => Row::new("Check now", "")
-                .nav(ui, nav)
-                .then_some(Press::Check),
+            Latest::Unknown | Latest::UpToDate | Latest::ByHand(_) | Latest::Failed(_) => {
+                Row::new("Check now", "")
+                    .nav(ui, nav)
+                    .then_some(Press::Check)
+            }
             Latest::Checking | Latest::Installed(_) => None,
         }
     })
@@ -150,7 +148,7 @@ pub fn pressed(app: &mut App, p: Press) {
 }
 
 fn ask(app: &mut App) {
-    let Latest::Newer { version, .. } = &app.updates.latest else {
+    let Latest::Newer(Download { version, .. }) = &app.updates.latest else {
         return;
     };
     if let Err(e) = Install::current() {
@@ -172,27 +170,29 @@ fn ask(app: &mut App) {
 
 /// The confirmed update as a job; once in, offers the restart.
 pub fn install(app: &mut App) {
-    let Latest::Newer { version, pkg, sum } = app.updates.latest.clone() else {
+    let Latest::Newer(d) = app.updates.latest.clone() else {
         return;
     };
     let to = match Install::current() {
         Ok(to) => to,
         Err(e) => return app.error(e.to_string()),
     };
-    app.run(&format!("Downloading fl-modman {version}…"), move || {
-        update::install(&pkg, &sum, &to)?;
-        let gui = to.gui();
-        Ok(Box::new(move |app: &mut App| {
-            app.updates.latest = Latest::Installed(version.clone());
-            let body = "Restart now to use it. The mod list is saved.".into();
-            let title = format!("fl-modman {version} is installed");
-            app.ask(&title, body, "Restart now", Act::Restart(gui));
-        }))
-    });
+    app.run(
+        &format!("Downloading fl-modman {}…", d.version),
+        move || {
+            update::install(&d, &to, &std::sync::atomic::AtomicBool::new(false))?;
+            let (version, gui) = (d.version, to.gui());
+            Ok(Box::new(move |app: &mut App| {
+                app.updates.latest = Latest::Installed(version.clone());
+                let body = "Restart now to use it. The mod list is saved.".into();
+                let title = format!("fl-modman {version} is installed");
+                app.ask(&title, body, "Restart now", Act::Restart(gui));
+            }))
+        },
+    );
 }
 
-/// Starts the new GUI with no arguments (it reopens the last workspace and picks fullscreen by
-/// itself) and this one's environment; the caller then closes this window.
+/// Starts the new GUI with no arguments and this one's environment; the caller then closes.
 pub fn relaunch(gui: &Path) -> Result<()> {
     match std::process::Command::new(gui).spawn() {
         Ok(_) => Ok(()),
@@ -210,16 +210,12 @@ mod tests {
     use super::*;
 
     fn newer() -> Result<Latest> {
-        let a = Asset {
+        Ok(Latest::Newer(Download {
+            version: "9.9.9".into(),
             name: "x".into(),
             url: "u".into(),
-        };
-        let (pkg, sum) = (a.clone(), a);
-        Ok(Latest::Newer {
-            version: "9.9.9".into(),
-            pkg,
-            sum,
-        })
+            sum_url: "s".into(),
+        }))
     }
 
     #[test]
@@ -230,7 +226,7 @@ mod tests {
         // The question waits for a free screen.
         arrived(&mut app, newer(), true);
         assert!(app.updates.offer && !app.has_banner());
-        assert!(matches!(app.updates.latest, Latest::Newer { .. }));
+        assert!(matches!(app.updates.latest, Latest::Newer(_)));
     }
 
     #[test]
@@ -243,6 +239,17 @@ mod tests {
             text.contains("9.9.9 is available") && text.contains(PAGE),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_release_this_copy_cannot_install_is_a_banner_never_the_question() {
+        for installable in [true, false] {
+            let mut app = App::default();
+            arrived(&mut app, Ok(Latest::ByHand("9.9.9".into())), installable);
+            assert!(!app.updates.offer);
+            let said = format!("fl-modman 9.9.9 is available: {PAGE}");
+            assert_eq!(app.banner_text(), Some(&*said));
+        }
     }
 
     #[test]

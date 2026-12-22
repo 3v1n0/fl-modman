@@ -1,6 +1,4 @@
-//! The update channel's model: fl-modman releases on GitHub, the version in a tag, the
-//! `releases/latest` answer and the package each platform installs. The download and the file
-//! swap are in `adapters::update`.
+//! The update channel's model: GitHub's release answer, version order, the package per platform.
 
 use serde::Deserialize;
 
@@ -12,11 +10,10 @@ pub const DOWNLOADS: &str = "https://github.com/NoRoboto/fl-modman/releases/down
 /// Where a player downloads a release by hand.
 pub const PAGE: &str = "https://github.com/NoRoboto/fl-modman/releases/latest";
 
+/// A file of a release: only its name is read, never GitHub's URL for it (see [`Download`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Asset {
     pub name: String,
-    #[serde(rename = "browser_download_url")]
-    pub url: String,
 }
 
 /// The fields of GitHub's release JSON fl-modman reads; the rest is ignored.
@@ -42,8 +39,7 @@ impl Release {
         self.tag_name.strip_prefix('v').unwrap_or(&self.tag_name)
     }
 
-    /// A published release (not a draft nor a pre-release) strictly newer than `current`: an
-    /// older or unreadable tag never counts, so an update never downgrades.
+    /// Published and strictly newer than `current`: an update never downgrades.
     pub fn newer_than(&self, current: &str) -> bool {
         let (latest, current) = (parse_version(&self.tag_name), parse_version(current));
         !self.draft && !self.prerelease && matches!((latest, current), (Some(l), Some(c)) if l > c)
@@ -83,8 +79,7 @@ impl Platform {
         }
     }
 
-    /// The package's file name in release `version` (as `.github/workflows` and
-    /// `scripts/build-appimage.sh` name it).
+    /// The package's file name in release `version`, as the build scripts name it.
     pub fn asset_name(self, version: &str) -> String {
         match self {
             Platform::Windows => format!("fl-modman-{version}-windows-x86_64.zip"),
@@ -98,40 +93,72 @@ pub fn allowed(url: &str) -> bool {
     (url.starts_with(API) || url.starts_with(DOWNLOADS)) && !url.contains("..")
 }
 
-/// The package for `platform` in `r` and its `.sha256` file, both release downloads.
-pub fn pick(r: &Release, platform: Platform) -> Result<(Asset, Asset)> {
-    let name = platform.asset_name(r.version());
-    let find = |n: &str| {
-        let a = r.assets.iter().find(|a| a.name == n).cloned();
-        let a = a.ok_or_else(|| input(format!("release {} has no {n}", r.tag_name)))?;
-        match a.url.starts_with(DOWNLOADS) && allowed(&a.url) {
-            true => Ok(a),
-            false => Err(input(format!(
-                "refusing {}: not a fl-modman release download",
-                a.url
-            ))),
-        }
-    };
-    Ok((find(&name)?, find(&format!("{name}.sha256"))?))
-}
-
-/// What the GUI and the CLI offer: `None` when `r` is not newer than `current`, else the package
-/// for `platform` and its checksum file; an error when no release is built for this system or
-/// `r` lacks the package.
-pub fn offer(
-    r: &Release,
-    current: &str,
-    platform: Option<Platform>,
-) -> Result<Option<(Asset, Asset)>> {
-    if !r.newer_than(current) {
-        return Ok(None);
+/// The API URL of the release tagged `tag` (`v0.5.0` or `0.5.0`: the URL always carries the `v`).
+pub fn tag_url(tag: &str) -> Result<String> {
+    match parse_version(tag) {
+        Some([a, b, c]) => Ok(format!("{API}releases/tags/v{a}.{b}.{c}")),
+        None => Err(input(format!(
+            "{tag:?} is not a release tag: use vX.Y.Z, e.g. v0.5.0"
+        ))),
     }
-    let platform = platform.ok_or_else(|| input("no release is built for this system"))?;
-    pick(r, platform).map(Some)
 }
 
-/// The lower-case SHA-256 in a `.sha256` file (`<hex>  <file name>`, as `sha256sum` writes
-/// it); the name, when present, must be `file`.
+/// A package this copy can install; its URLs are built here (curl resolves `%2e%2e` like `..`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Download {
+    /// `0.5.0`.
+    pub version: String,
+    /// The package's file name.
+    pub name: String,
+    pub url: String,
+    /// Its `.sha256` file.
+    pub sum_url: String,
+}
+
+/// The package for `platform` in `r`, which must list it and its `.sha256` by name.
+pub fn pick(r: &Release, platform: Platform) -> Result<Download> {
+    let tag = &r.tag_name;
+    if parse_version(tag).is_none() {
+        return Err(input(format!("release tag {tag:?} is not a version")));
+    }
+    let name = platform.asset_name(r.version());
+    let sum = format!("{name}.sha256");
+    for n in [&name, &sum] {
+        if !r.assets.iter().any(|a| a.name == *n) {
+            return Err(input(format!("release {tag} has no {n}")));
+        }
+    }
+    Ok(Download {
+        version: r.version().into(),
+        url: format!("{DOWNLOADS}{tag}/{name}"),
+        sum_url: format!("{DOWNLOADS}{tag}/{sum}"),
+        name,
+    })
+}
+
+/// What the latest release means for this copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Offer {
+    /// Not newer than this copy, or a draft, a pre-release, a tag that is not a version.
+    UpToDate,
+    /// Newer, and this copy can install it.
+    Install(Download),
+    /// Newer (this version) but not installable here: the player gets it from [`PAGE`].
+    ByHand(String),
+}
+
+/// What the GUI and the CLI offer for the latest release `r`.
+pub fn offer(r: &Release, current: &str, platform: Option<Platform>) -> Offer {
+    if !r.newer_than(current) {
+        return Offer::UpToDate;
+    }
+    match platform.and_then(|p| pick(r, p).ok()) {
+        Some(d) => Offer::Install(d),
+        None => Offer::ByHand(r.version().into()),
+    }
+}
+
+/// The lower-case SHA-256 in a `.sha256` file; the name after it, when present, must be `file`.
 pub fn sha256_in(text: &str, file: &str) -> Result<String> {
     let mut words = text.split_whitespace();
     let (hex, name) = (words.next().unwrap_or(""), words.next());
@@ -214,44 +241,120 @@ mod tests {
     #[test]
     fn each_platform_picks_its_package_and_checksum() {
         let r = Release::parse(LATEST.as_bytes()).unwrap();
-        let (pkg, sum) = pick(&r, Platform::Windows).unwrap();
-        assert_eq!(pkg.name, "fl-modman-0.4.3-windows-x86_64.zip");
-        assert_eq!(sum.name, "fl-modman-0.4.3-windows-x86_64.zip.sha256");
-        let (pkg, sum) = pick(&r, Platform::Linux).unwrap();
-        assert_eq!(pkg.name, "fl-modman-0.4.3-x86_64.AppImage");
-        assert!(
-            sum.url
-                .ends_with("/v0.4.3/fl-modman-0.4.3-x86_64.AppImage.sha256")
+        let d = pick(&r, Platform::Windows).unwrap();
+        assert_eq!(d.name, "fl-modman-0.4.3-windows-x86_64.zip");
+        assert_eq!(d.version, "0.4.3");
+        assert_eq!(
+            d.url,
+            format!("{DOWNLOADS}v0.4.3/fl-modman-0.4.3-windows-x86_64.zip")
         );
-        // A release without the checksum is refused, as is a package hosted elsewhere.
+        assert_eq!(d.sum_url, format!("{}.sha256", d.url));
+        let d = pick(&r, Platform::Linux).unwrap();
+        assert_eq!(d.name, "fl-modman-0.4.3-x86_64.AppImage");
+        assert_eq!(
+            d.sum_url,
+            format!("{DOWNLOADS}v0.4.3/fl-modman-0.4.3-x86_64.AppImage.sha256")
+        );
+        // A release without the checksum, or without the package, is refused.
         let mut r2 = r.clone();
         r2.assets.retain(|a| !a.name.ends_with(".AppImage.sha256"));
         assert!(pick(&r2, Platform::Linux).is_err());
+        assert!(pick(&r2, Platform::Windows).is_ok());
         let mut r3 = r.clone();
-        r3.assets[2].url = "https://example.com/fl-modman-0.4.3-x86_64.AppImage".into();
+        r3.assets.retain(|a| a.name.ends_with(".sha256"));
         assert!(pick(&r3, Platform::Linux).is_err());
-        assert!(pick(&r3, Platform::Windows).is_ok());
+    }
+
+    #[test]
+    fn download_urls_are_built_here_whatever_the_json_says() {
+        // The answer's URLs: one leaves the release folder through `%2e%2e`, one is another site.
+        let hostile = LATEST
+            .replace(
+                "download/v0.4.3/fl-modman-0.4.3-x86_64.AppImage\"",
+                "download/v0.4.3/%2e%2e/%2e%2e/%2e%2e/%2e%2e/evil/x.AppImage\"",
+            )
+            .replace(
+                "https://github.com/NoRoboto/fl-modman/releases/download/v0.4.3/fl-modman-0.4.3-x86_64.AppImage.sha256",
+                "https://example.com/x.sha256",
+            );
+        assert!(hostile.contains("%2e%2e") && hostile.contains("example.com"));
+        let r = Release::parse(hostile.as_bytes()).unwrap();
+        let d = pick(&r, Platform::Linux).unwrap();
+        assert_eq!(
+            d.url,
+            "https://github.com/NoRoboto/fl-modman/releases/download/v0.4.3/fl-modman-0.4.3-x86_64.AppImage"
+        );
+        assert_eq!(d.sum_url, format!("{}.sha256", d.url));
+        assert!(allowed(&d.url) && allowed(&d.sum_url));
+        // A tag that is not a version never reaches a URL.
+        for tag in ["v0.4.3/../..", "v0.4.3%2f..", "latest", "v1.2.3-rc1"] {
+            assert!(pick(&tagged(tag), Platform::Linux).is_err(), "{tag}");
+        }
     }
 
     #[test]
     fn an_update_is_offered_only_for_a_newer_release_this_system_has() {
         let r = Release::parse(LATEST.as_bytes()).unwrap();
-        assert_eq!(offer(&r, "0.4.3", Some(Platform::Linux)).unwrap(), None);
+        assert_eq!(offer(&r, "0.4.3", Some(Platform::Linux)), Offer::UpToDate);
+        assert_eq!(offer(&r, "0.4.3", None), Offer::UpToDate, "anywhere");
+        let Offer::Install(d) = offer(&r, "0.4.2", Some(Platform::Linux)) else {
+            panic!("a newer release with this system's package installs");
+        };
+        assert_eq!(d.name, "fl-modman-0.4.3-x86_64.AppImage");
+        assert_eq!(d.version, "0.4.3");
+    }
+
+    #[test]
+    fn a_newer_release_this_copy_cannot_install_is_downloaded_by_hand() {
+        let r = Release::parse(LATEST.as_bytes()).unwrap();
+        let by_hand = Offer::ByHand("0.4.3".into());
+        // No release is built for this system.
+        assert_eq!(offer(&r, "0.4.2", None), by_hand);
+        // The package was renamed, or removed on purpose (docs/engine.md, "Release contract").
+        let mut renamed = r.clone();
+        renamed.assets[2].name = "fl-modman-0.4.3-linux-x86_64.AppImage".into();
+        assert_eq!(offer(&renamed, "0.4.2", Some(Platform::Linux)), by_hand);
+        assert!(matches!(
+            offer(&renamed, "0.4.2", Some(Platform::Windows)),
+            Offer::Install(_)
+        ));
+        let mut empty = r.clone();
+        empty.assets.clear();
+        assert_eq!(offer(&empty, "0.4.2", Some(Platform::Windows)), by_hand);
+        // Its checksum file is missing.
+        let mut no_sum = r.clone();
+        no_sum.assets.retain(|a| !a.name.ends_with(".zip.sha256"));
+        assert_eq!(offer(&no_sum, "0.4.2", Some(Platform::Windows)), by_hand);
+        // Never for a release that is not newer.
+        assert_eq!(offer(&empty, "0.4.3", None), Offer::UpToDate);
+    }
+
+    #[test]
+    fn a_release_is_looked_up_by_its_tag() {
         assert_eq!(
-            offer(&r, "0.4.3", None).unwrap(),
-            None,
-            "up to date anywhere"
+            tag_url("v0.5.0").unwrap(),
+            "https://api.github.com/repos/NoRoboto/fl-modman/releases/tags/v0.5.0"
         );
-        let (pkg, sum) = offer(&r, "0.4.2", Some(Platform::Linux)).unwrap().unwrap();
-        assert_eq!(pkg.name, "fl-modman-0.4.3-x86_64.AppImage");
-        assert_eq!(sum.name, "fl-modman-0.4.3-x86_64.AppImage.sha256");
-        assert!(
-            offer(&r, "0.4.2", None).is_err(),
-            "no package for this system"
-        );
-        let mut r2 = r.clone();
-        r2.assets.clear();
-        assert!(offer(&r2, "0.4.2", Some(Platform::Windows)).is_err());
+        assert_eq!(tag_url("0.5.0").unwrap(), tag_url("v0.5.0").unwrap());
+        assert!(allowed(&tag_url("v10.20.30").unwrap()));
+        for bad in [
+            "latest",
+            "v0.5",
+            "v0.5.0-rc1",
+            "v0.5.0/../../x",
+            "",
+            "v0.5.0?x=1",
+        ] {
+            assert!(tag_url(bad).is_err(), "{bad}");
+        }
+        // An older release, a pre-release and a draft install by tag: `pick` does not look.
+        let old = Release {
+            prerelease: true,
+            draft: true,
+            ..Release::parse(LATEST.as_bytes()).unwrap()
+        };
+        assert!(!old.newer_than("0.4.2"));
+        assert_eq!(pick(&old, Platform::Windows).unwrap().version, "0.4.3");
     }
 
     #[test]

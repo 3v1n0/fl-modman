@@ -55,7 +55,7 @@ impl Host for Native {
 }
 
 /// A command that opens no console window on Windows (the GUI is not a console program).
-pub(crate) fn command(program: &str) -> Command {
+pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
     #[cfg(windows)]
