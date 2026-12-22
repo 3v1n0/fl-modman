@@ -127,6 +127,20 @@ fn write_folder(file: &std::path::Path, dir: &std::path::Path) {
     let _ = std::fs::write(file, dir.to_string_lossy().as_bytes());
 }
 
+/// "Check for new versions at start": on unless it was turned off.
+pub fn saved_update_check() -> bool {
+    let text = choice("update-check").and_then(|f| std::fs::read_to_string(f).ok());
+    text.is_none_or(|t| t.trim() != "off")
+}
+
+/// Keeps the start-up check choice for the next start.
+pub fn save_update_check(on: bool) {
+    if let Some(f) = choice("update-check") {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, if on { "on" } else { "off" });
+    }
+}
+
 /// Heads, tabs, numbers: Barlow Semi Condensed Bold.
 pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("display".into()))

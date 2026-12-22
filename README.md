@@ -86,6 +86,11 @@ Resolution, fullscreen, HDR, frame rates and the rendering options, edited strai
 has no `settings.dat` until the game's Settings.exe runs once (or a match is started); the screen says so and still
 shows the rendering options.
 
+**Updates.** At start fl-modman asks GitHub for the latest release (5 seconds at most, in the background; switch it
+off in Game settings > Updates). When a newer one is out, a banner says so and **Update now** installs it after a
+confirm: the download is checked against the release's SHA-256 and swapped in, and if anything fails the version you
+had stays. Then **Restart now**. Your mods and the workspace are not touched.
+
 ## Storage
 
 <img src="media/storage.webp" width="100%" alt="Storage: 15.0 GiB of mods, 7.6 GiB only in the workspace, 2.8 GiB that can be freed, and each mod with its size and the part it shares with the game">
@@ -163,6 +168,9 @@ fl-modman history                         # list generations
 fl-modman rollback 1 --yes                # go back to generation 1
 fl-modman check                           # placed files by content, the rest by size and date
 fl-modman check --full                    # read every game file (slow)
+
+fl-modman update                          # this version and the latest release
+fl-modman update --yes                    # download, check and install a newer one
 ```
 
 Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]` (or the team name as in
@@ -172,6 +180,10 @@ All commands: `fl-modman --help` and [docs/engine.md](docs/engine.md).
 
 Mods you installed by hand before `init` stay in place, but fl-modman does not manage them.
 Re-import them to manage them.
+
+`update --yes` replaces the AppImage (`./fl-modman.AppImage cli update --yes`) or, on Windows, `fl-modman.exe` and
+`fl-modman-gui.exe` in their folder. It needs `curl` (Windows 10 and later have it). A build from source does not
+update itself.
 
 ## FAQ
 
@@ -217,6 +229,14 @@ not check what a mod does: `.lua` and `.dll` files run in the game (see [Safety]
 fl-modman notices it (drift) and asks before touching anything: keep the changed files as the new
 base (`fl-modman accept-drift`, or **Accept as new base** in the GUI) or put back what fl-modman
 placed (`fl-modman restore`).
+</details>
+
+<details>
+<summary><b>Does it send anything over the internet?</b></summary>
+
+No telemetry. The only network traffic is the update check: one request to the GitHub API for the latest release,
+at start (switch it off in Game settings > Updates) or when you run `fl-modman update`, plus the download when you
+choose to update. Nothing about you, your mods or your game is sent.
 </details>
 
 <details>

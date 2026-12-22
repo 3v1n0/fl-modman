@@ -3,7 +3,6 @@
 
 use std::fs;
 use std::path::Path;
-#[cfg(windows)]
 use std::process::Command;
 
 use crate::error::{Result, input, io};
@@ -56,8 +55,7 @@ impl Host for Native {
 }
 
 /// A command that opens no console window on Windows (the GUI is not a console program).
-#[cfg(windows)]
-fn command(program: &str) -> Command {
+pub(crate) fn command(program: &str) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
     #[cfg(windows)]

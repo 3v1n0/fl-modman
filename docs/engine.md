@@ -38,7 +38,25 @@ fl-modman accept-drift | restore
 fl-modman check [--full]                 # mod payloads and placed files by hash, the rest of the game by size + mtime
 fl-modman settings get | settings set key=value ...
 fl-modman doctor                         # Proton launch options (never edits Steam files)
+fl-modman update [--yes]                 # this version and the latest release; --yes installs a newer one
 ```
+
+**Update.** `releases/latest` of the GitHub API, through the system `curl` (`-fsSL`, a time limit, https only, also
+after redirects); only URLs under `https://api.github.com/repos/NoRoboto/fl-modman/` and
+`https://github.com/NoRoboto/fl-modman/releases/download/` are fetched. A release counts only when its tag is
+`vX.Y.Z`, it is neither a draft nor a pre-release and it is strictly newer than the running version (never a
+downgrade). The package is picked by name: `fl-modman-<ver>-x86_64.AppImage` on Linux,
+`fl-modman-<ver>-windows-x86_64.zip` on Windows, each with its `.sha256` asset. `--yes` downloads it to
+`<name>.flmm-update` next to the install, refuses and deletes it when its SHA-256 differs, then swaps: the AppImage
+(`$APPIMAGE`) is made executable and renamed over the old one; on Windows `fl-modman.exe` and `fl-modman-gui.exe`
+are extracted to `<exe>.flmm-new`, each old exe renamed to `<exe>.old` (a running exe can be renamed, not
+overwritten) and the new one moved in, and on any failure the swapped ones are put back. The next start of either
+program deletes the `.old` files. A Linux build that is not the AppImage refuses (`$APPIMAGE` unset): the release
+has no plain binary to put in its place. The GUI checks at start on a background thread (5 s; a failure is only
+printed to stderr and shown in Game settings > Updates), keeps the "Check for new versions at start" choice in
+`$XDG_CONFIG_HOME/fl-modman/update-check` (`%APPDATA%` on Windows), installs as a job after a confirm and offers
+**Restart now**, which starts the new GUI with the same arguments and closes the old one. No workspace file is read
+or written.
 
 **Import.** zip, 7z and rar in process only (rar with `rars`, RAR 1.5 to 7); no system extractor is ever run, since
 none would be held to the limits. A password-protected rar or 7z (also with encrypted headers) is refused with "the
@@ -192,11 +210,11 @@ it. The public API stays flat (`fl_core::{build, plan, manifest, import, setting
 
 | Layer | Files | Contents |
 |---|---|---|
-| `domain/` | `paths target base build plan manifest hash` | Pure model: no filesystem, no processes. `targets/fl27.toml`, tree manifests and the base snapshot type, `mod.toml` → `Package` (`Package::new` validates), build (desired tree, documents, conflicts), plan. |
+| `domain/` | `paths target base build plan manifest hash release` | Pure model: no filesystem, no processes. `targets/fl27.toml`, tree manifests and the base snapshot type, `mod.toml` → `Package` (`Package::new` validates), build (desired tree, documents, conflicts), plan; the release JSON, version order and package per platform. |
 | `kinds/` | `livecpk lua stadium download loose` | One `ModKind` per mod type: `detect` (confidence that an extracted root is this kind), `contribute` (payload layout, puts, `cpk_root`/`lua_module`/`map_teams`), `describe` (label, `--type` value). `KINDS` is a static registry; no runtime loading. |
 | `codec/` | `sider_ini map_teams settings_dat graphics` | Byte-exact codecs (`render(parse(x)) == x`; binary files write only documented bytes). |
 | `ports.rs` | | `Host`: the game-running check and archive extraction, the two things a Windows build would replace. |
-| `adapters/` | `linux fs detect` | The Linux `Host` (`/proc`, in-process zip/7z/rar), the filesystem edge (atomic writes, hardlink-or-copy, walk, hashing: plain functions, `std::fs` is already portable), game discovery. |
+| `adapters/` | `linux fs detect update` | The Linux `Host` (`/proc`, in-process zip/7z/rar), the filesystem edge (atomic writes, hardlink-or-copy, walk, hashing: plain functions, `std::fs` is already portable), game discovery, the update download (`curl`) and file swap. |
 | `workspace/` | `mod migrate apply scan index import settings usage` | State, history and generations; format migrations; apply/recover/restore/rollback/accept-drift with the drift check; cached scans and the base snapshot; `index.json` and package loading; import; `settings.dat` + `GRAPHICS000000` files; disk usage. |
 
 **Add a mod kind:** write `kinds/<kind>.rs` with a unit struct implementing `ModKind` (`detect` returns 0 or a

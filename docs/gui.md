@@ -86,6 +86,10 @@ installed (base)" card opens with A, one row per item).
    picker), then **Rendering (in-game options)** from `GRAPHICS000000` (preset first; changing any other field shows
    the preset as `custom` at once, choosing a preset sets every field). One Save writes both files, each with a
    backup, after a confirm, refused while the game runs; plus the Proton launch-options diagnostic (read only).
+   The **Updates** card (after Look, `updates.rs`) shows this version and the latest release, the "Check for new
+   versions at start" stepper (default on) and one row: **Update now to X** (a confirm naming the version and the
+   files replaced, then a job; never offered while another job runs, as screens are hidden then) or **Check now**.
+   A newer release found at start is also said on the banner unless a message is showing.
 6. **Storage**: measured on a background thread when the tab opens and after Free, never per frame
    (`Workspace::usage`, stat only). A ⚠ line when the workspace and the game are on different filesystems, a
    compact Workspace card (two text lines: mods, only in the workspace, originals, history, staging leftovers, total;
@@ -118,4 +122,5 @@ installed (base)" card opens with A, one row per item).
 | `theme.rs` | fonts, backdrop photograph, score bug, pad glyphs, background choice |
 | `formation.rs` | My mods board: unapplied changes, token fit, short names |
 | `widgets.rs` | numeric picker, folder browser |
+| `updates.rs` | the start-up release check, the Updates card, install job and restart |
 | `pick.rs`, `mods.rs`, `add.rs`, `history.rs`, `settings.rs`, `storage.rs`, `logs.rs` | the seven screens |

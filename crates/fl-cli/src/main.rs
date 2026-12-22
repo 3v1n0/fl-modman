@@ -24,7 +24,8 @@ struct Cli {
     /// Workspace folder [default: $FL_MODMAN; for init: <game-dir>/../fl-modman]
     #[arg(short, long, global = true)]
     workspace: Option<PathBuf>,
-    /// Write the changes (apply, rollback, remove --disabled); without it only the plan is shown.
+    /// Write the changes (apply, rollback, remove --disabled, update); without it only the plan
+    /// is shown.
     #[arg(long, global = true)]
     yes: bool,
     #[command(subcommand)]
@@ -123,9 +124,12 @@ enum Cmd {
     },
     /// Check the Proton launch options FL27 needs.
     Doctor,
+    /// Show this version and the latest release on GitHub; with --yes install a newer one.
+    Update,
 }
 
 fn main() -> ExitCode {
+    fl_core::update::remove_leftovers();
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -144,6 +148,7 @@ fn run(cli: Cli) -> Result<()> {
     let (cmd, mut ws) = match (cli.cmd, dir) {
         (Cmd::Detect { all }, _) => return detect_cmd(&home, all),
         (Cmd::Doctor, _) => return doctor(&home),
+        (Cmd::Update, _) => return update(cli.yes),
         (Cmd::Init { game_dir, prefix }, dir) => return init(&game_dir, prefix, dir),
         (_, None) => return Err(input("pass --workspace <dir> or set FL_MODMAN")),
         (cmd, Some(dir)) => (cmd, Workspace::open(&dir)?),
@@ -303,7 +308,12 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Cmd::Detect { .. } | Cmd::Doctor | Cmd::Init { .. } | Cmd::Recover { .. } | Cmd::Usage => {
+        Cmd::Detect { .. }
+        | Cmd::Doctor
+        | Cmd::Update
+        | Cmd::Init { .. }
+        | Cmd::Recover { .. }
+        | Cmd::Usage => {
             unreachable!()
         }
     }
@@ -481,6 +491,36 @@ fn doctor(home: &Path) -> Result<()> {
          Without them the game stops with \"Unable to create interface ISteamUser\": Proton's\n\
          lsteamclient bridge must be off so the game's own steamclient64/steam_api64 load, and\n\
          winmm=n,b loads Sider. fl-modman never edits Steam files: paste the line yourself."
+    );
+    Ok(())
+}
+
+/// Compares this version with GitHub's latest release; with `yes` installs a newer one.
+fn update(yes: bool) -> Result<()> {
+    use fl_core::release::{Platform, pick};
+    use fl_core::update::{CURRENT, Install, install, latest};
+    let r = latest(30)?;
+    println!("this fl-modman {CURRENT}\nlatest release {}", r.tag_name);
+    if !r.newer_than(CURRENT) {
+        println!("up to date");
+        return Ok(());
+    }
+    let platform =
+        Platform::current().ok_or_else(|| input("no release is built for this system"))?;
+    let (pkg, sum) = pick(&r, platform)?;
+    if !yes {
+        println!(
+            "fl-modman {} is out; re-run with --yes to install it",
+            r.version()
+        );
+        return Ok(());
+    }
+    let to = Install::current()?;
+    println!("downloading {}…", pkg.name);
+    install(&pkg, &sum, &to)?;
+    println!(
+        "fl-modman {} is installed; restart fl-modman to use it",
+        r.version()
     );
     Ok(())
 }

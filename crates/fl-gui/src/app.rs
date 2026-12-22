@@ -157,6 +157,10 @@ pub enum Act {
     SaveSettings,
     /// The listed mod ids and orphan folders, and whether staging/ was listed.
     Free(Vec<String>, bool),
+    /// Download and install the newer release.
+    Update,
+    /// Start this GUI (the updated one) and quit.
+    Restart(PathBuf),
     Quit,
 }
 
@@ -200,6 +204,7 @@ pub struct App {
     pub settings: settings::Settings,
     pub storage: storage::Storage,
     pub logs: crate::logs::Logs,
+    pub updates: crate::updates::Updates,
     backdrop: crate::theme::Backdrop,
     /// The background photograph (index into [`crate::theme::BACKGROUNDS`]).
     pub bg: usize,
@@ -226,6 +231,9 @@ impl App {
             _ => pick::detect(&mut app),
         }
         crate::ui::set_palette(app.palette);
+        if app.updates.at_start {
+            crate::updates::check(&mut app);
+        }
         app
     }
 
@@ -275,6 +283,15 @@ impl App {
 
     pub fn error(&mut self, msg: impl Into<String>) {
         self.banner = Some((msg.into(), true));
+    }
+
+    pub fn has_banner(&self) -> bool {
+        self.banner.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn banner_text(&self) -> Option<&str> {
+        self.banner.as_ref().map(|b| b.0.as_str())
     }
 
     /// Saves the mod list after an edit and schedules a conflict analysis.
@@ -363,6 +380,11 @@ impl App {
             }),
             Act::SaveSettings => settings::save(self),
             Act::Free(ids, staging) => storage::free(self, ids, staging),
+            Act::Update => crate::updates::install(self),
+            Act::Restart(gui) => match crate::updates::relaunch(&gui) {
+                Ok(()) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => self.error(e.to_string()),
+            },
             Act::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -612,6 +634,7 @@ impl eframe::App for App {
             self.finish(r);
         }
         self.analyze();
+        crate::updates::poll(self);
         let busy = self.busy.is_some();
         self.nav.begin(if busy { Vec::new() } else { actions });
         if self.nav.take(Action::Background) {
