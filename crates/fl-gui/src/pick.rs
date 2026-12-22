@@ -42,6 +42,24 @@ pub fn candidates(games: &[Candidate], prefixes: &[PathBuf]) -> Vec<Candidate> {
     out
 }
 
+/// The most likely pairs first: a game that already has a workspace, then a game inside its
+/// own prefix, then the prefix whose path shares the most folders with the game's
+/// (`~/Games/FL27` with `~/Games/FL27-prefix`); otherwise the order found.
+pub fn ranked(mut list: Vec<Candidate>, has_workspace: impl Fn(&Path) -> bool) -> Vec<Candidate> {
+    let shared = |g: &Path, p: &Path| {
+        g.components()
+            .zip(p.components())
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    list.sort_by_key(|(g, p)| {
+        let own = p.as_ref().is_some_and(|p| g.starts_with(p));
+        let near = p.as_ref().map_or(0, |p| shared(g, p));
+        (!has_workspace(g), !own, std::cmp::Reverse(near))
+    });
+    list
+}
+
 pub fn detect(app: &mut App) {
     app.run("Looking for FL27 installs…", || {
         let found = detect::detect(&home(), EXE);
@@ -157,7 +175,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             "Game folder"
         };
         ui::card(ui, title, |ui| {
-            for (g, p) in candidates(&app.pick.games, &app.pick.prefixes) {
+            let has_ws = |g: &Path| app.ws_dir_for(g).join("state.toml").is_file();
+            for (g, p) in ranked(candidates(&app.pick.games, &app.pick.prefixes), has_ws) {
                 let label = match WINE {
                     true => format!("{}\nprefix: {}", g.display(), show_path(p.as_deref())),
                     false => g.display().to_string(),
@@ -241,5 +260,24 @@ mod tests {
             ]
         );
         assert_eq!(candidates(&games[1..], &[]), [(p("/Games/FL27"), None)]);
+    }
+
+    #[test]
+    fn the_likeliest_install_comes_first() {
+        let p = |s: &str| PathBuf::from(s);
+        let list = vec![
+            (p("/home/u/Games/FL27"), Some(p("/data/other-pfx"))),
+            (
+                p("/home/u/Games/FL27"),
+                Some(p("/home/u/Games/FL27-prefix")),
+            ),
+            (p("/home/u/pfx/drive_c/FL27"), Some(p("/home/u/pfx"))),
+            (p("/mnt/old/FL27"), None),
+        ];
+        let got = ranked(list.clone(), |_| false);
+        assert_eq!(got[0], list[2], "inside its own prefix");
+        assert_eq!(got[1], list[1], "the nearer prefix before the far one");
+        let got = ranked(list.clone(), |g| g == Path::new("/mnt/old/FL27"));
+        assert_eq!(got[0], list[3], "an existing workspace first");
     }
 }

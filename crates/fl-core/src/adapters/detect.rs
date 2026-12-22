@@ -171,15 +171,24 @@ fn walk(dir: &Path, exe: &str, depth: u32, found: &mut Found, left: &mut usize) 
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let (mut subdirs, mut game) = (Vec::new(), false);
+    let (mut subdirs, mut exe_here, mut data, mut workspace) = (Vec::new(), false, false, false);
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_lowercase();
-        game |= name.eq_ignore_ascii_case(exe);
-        if e.file_type().is_ok_and(|t| t.is_dir()) && !SKIP.contains(&name.as_str()) {
+        let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+        exe_here |= name.eq_ignore_ascii_case(exe);
+        data |= is_dir && name == "data";
+        workspace |= !is_dir && name == "state.toml";
+        if is_dir && !SKIP.contains(&name.as_str()) {
             subdirs.push(e.path());
         }
     }
-    if game {
+    // An fl-modman workspace keeps copies of game files (mods, originals): never a game.
+    if workspace {
+        return;
+    }
+    // A game has its `Data` folder beside the exe; a mod that ships the exe (an update, a
+    // modified exe) does not.
+    if exe_here && data {
         found.games.push((dir.into(), None));
     }
     if wine_docs(dir).is_some() {

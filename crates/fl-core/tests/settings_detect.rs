@@ -224,7 +224,9 @@ fn detect_finds_games_and_prefixes() {
         &home,
         &[
             ("Games/FL27/FL_2027.exe", ""),
+            ("Games/FL27/Data/dt00.cpk", ""),
             ("Games/umu/default/drive_c/Games/FL27-LAB/fl_2027.exe", ""),
+            ("Games/umu/default/drive_c/Games/FL27-LAB/Data/dt00.cpk", ""),
             (&format!("Games/umu/default/{spgame}"), ""),
             (&format!("{pfx}/{spgame}"), ""),
             (".local/share/Steam/steamapps/common/Other/game.exe", ""),
@@ -249,9 +251,16 @@ fn search_finds_every_install_under_the_roots_and_keeps_to_its_bounds() {
         &root,
         &[
             ("a/Games/Football Life 2027/FL_2027.exe", ""),
+            ("a/Games/Football Life 2027/Data/dt00.cpk", ""),
             ("b/x/y/z/w/FL27 copy/fl_2027.exe", ""),
+            ("b/x/y/z/w/FL27 copy/Data/dt00.cpk", ""),
             ("c/$RECYCLE.BIN/old/FL_2027.exe", ""),
+            ("c/$RECYCLE.BIN/old/Data/dt00.cpk", ""),
             ("d/one/two/three/four/five/six/seven/eight/FL_2027.exe", ""),
+            (
+                "d/one/two/three/four/five/six/seven/eight/Data/dt00.cpk",
+                "",
+            ),
         ],
     );
     let roots = [root.clone(), root.join("a")];
@@ -274,9 +283,34 @@ fn search_finds_every_install_under_the_roots_and_keeps_to_its_bounds() {
 #[test]
 fn search_does_not_follow_folder_links() {
     let root = fresh("search-links");
-    write_files(&root, &[("real/FL27/FL_2027.exe", "")]);
+    write_files(
+        &root,
+        &[
+            ("real/FL27/FL_2027.exe", ""),
+            ("real/FL27/Data/dt00.cpk", ""),
+        ],
+    );
     std::os::unix::fs::symlink(&root, root.join("real/loop")).unwrap();
     std::os::unix::fs::symlink(root.join("real/FL27"), root.join("link")).unwrap();
     let found = detect::search_in(std::slice::from_ref(&root), "FL_2027.exe", 8, usize::MAX);
     assert_eq!(found.games, [(root.join("real/FL27"), None)]);
+}
+
+#[test]
+fn mods_that_ship_the_exe_and_workspaces_are_not_games() {
+    let root = fresh("search-not-games");
+    write_files(
+        &root,
+        &[
+            ("FL27/FL_2027.exe", ""),
+            ("FL27/Data/dt00.cpk", ""),
+            ("mods/SPFL27_update_1.2.0/FL_2027.exe", ""),
+            ("mods/SPFL27_update_1.2.0/download/x.cpk", ""),
+            ("fl-modman/state.toml", ""),
+            ("fl-modman/originals/FL_2027.exe", ""),
+            ("fl-modman/originals/Data/dt18_all.cpk", ""),
+        ],
+    );
+    let found = detect::search_in(std::slice::from_ref(&root), "FL_2027.exe", 8, usize::MAX);
+    assert_eq!(found.games, [(root.join("FL27"), None)]);
 }
