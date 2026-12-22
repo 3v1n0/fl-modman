@@ -374,15 +374,20 @@ pub fn actions_focus(ui: &mut Ui, nav: &mut Nav, labels: &[&str], focus: usize) 
     let (total, last) = (labels.iter().map(width).sum::<f32>(), labels.len() - 1);
     nav.autofocus(nav.next_index() + focus);
     ui.add_space(S1);
-    let row = ui.horizontal(|ui| {
+    let row = |ui: &mut Ui| {
         ui.add_space((ui.available_width() - total).max(0.0));
         let hits = labels
             .iter()
             .enumerate()
             .map(|(i, l)| button(ui, nav, l, vec2(180.0, BUTTON), i == last));
         hits.collect::<Vec<_>>().iter().position(|h| *h)
-    });
-    row.inner
+    };
+    // Too wide for the window (several long labels in a small window): onto two rows rather
+    // than past the right edge.
+    match total <= ui.available_width() {
+        true => ui.horizontal(row).inner,
+        false => ui.horizontal_wrapped(row).inner,
+    }
 }
 
 /// A ⚠ warning line.
