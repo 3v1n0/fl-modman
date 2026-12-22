@@ -45,13 +45,13 @@ impl Release {
     /// A published release (not a draft nor a pre-release) strictly newer than `current`: an
     /// older or unreadable tag never counts, so an update never downgrades.
     pub fn newer_than(&self, current: &str) -> bool {
-        let (latest, current) = (version(&self.tag_name), version(current));
+        let (latest, current) = (parse_version(&self.tag_name), parse_version(current));
         !self.draft && !self.prerelease && matches!((latest, current), (Some(l), Some(c)) if l > c)
     }
 }
 
 /// `[1, 2, 3]` from `v1.2.3` or `1.2.3`; anything else (`1.2`, `1.2.3-rc1`) is `None`.
-pub fn version(tag: &str) -> Option<[u64; 3]> {
+pub fn parse_version(tag: &str) -> Option<[u64; 3]> {
     let parts: Vec<&str> = tag.strip_prefix('v').unwrap_or(tag).split('.').collect();
     let num = |s: &str| -> Option<u64> {
         s.bytes()
@@ -115,6 +115,21 @@ pub fn pick(r: &Release, platform: Platform) -> Result<(Asset, Asset)> {
     Ok((find(&name)?, find(&format!("{name}.sha256"))?))
 }
 
+/// What the GUI and the CLI offer: `None` when `r` is not newer than `current`, else the package
+/// for `platform` and its checksum file; an error when no release is built for this system or
+/// `r` lacks the package.
+pub fn offer(
+    r: &Release,
+    current: &str,
+    platform: Option<Platform>,
+) -> Result<Option<(Asset, Asset)>> {
+    if !r.newer_than(current) {
+        return Ok(None);
+    }
+    let platform = platform.ok_or_else(|| input("no release is built for this system"))?;
+    pick(r, platform).map(Some)
+}
+
 /// The lower-case SHA-256 in a `.sha256` file (`<hex>  <file name>`, as `sha256sum` writes
 /// it); the name, when present, must be `file`.
 pub fn sha256_in(text: &str, file: &str) -> Result<String> {
@@ -160,10 +175,10 @@ mod tests {
 
     #[test]
     fn only_a_strictly_newer_published_release_counts() {
-        assert_eq!(version("v0.4.3"), Some([0, 4, 3]));
-        assert_eq!(version("0.10.0"), Some([0, 10, 0]));
+        assert_eq!(parse_version("v0.4.3"), Some([0, 4, 3]));
+        assert_eq!(parse_version("0.10.0"), Some([0, 10, 0]));
         for bad in ["v0.4", "v0.4.3-rc1", "v0.4.x", "", "v+1.0.0"] {
-            assert_eq!(version(bad), None, "{bad}");
+            assert_eq!(parse_version(bad), None, "{bad}");
         }
         assert!(tagged("v0.4.4").newer_than("0.4.3"));
         assert!(
@@ -216,6 +231,27 @@ mod tests {
         r3.assets[2].url = "https://example.com/fl-modman-0.4.3-x86_64.AppImage".into();
         assert!(pick(&r3, Platform::Linux).is_err());
         assert!(pick(&r3, Platform::Windows).is_ok());
+    }
+
+    #[test]
+    fn an_update_is_offered_only_for_a_newer_release_this_system_has() {
+        let r = Release::parse(LATEST.as_bytes()).unwrap();
+        assert_eq!(offer(&r, "0.4.3", Some(Platform::Linux)).unwrap(), None);
+        assert_eq!(
+            offer(&r, "0.4.3", None).unwrap(),
+            None,
+            "up to date anywhere"
+        );
+        let (pkg, sum) = offer(&r, "0.4.2", Some(Platform::Linux)).unwrap().unwrap();
+        assert_eq!(pkg.name, "fl-modman-0.4.3-x86_64.AppImage");
+        assert_eq!(sum.name, "fl-modman-0.4.3-x86_64.AppImage.sha256");
+        assert!(
+            offer(&r, "0.4.2", None).is_err(),
+            "no package for this system"
+        );
+        let mut r2 = r.clone();
+        r2.assets.clear();
+        assert!(offer(&r2, "0.4.2", Some(Platform::Windows)).is_err());
     }
 
     #[test]

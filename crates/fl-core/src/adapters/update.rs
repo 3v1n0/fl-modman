@@ -2,7 +2,8 @@
 //! the checksum, and the swap of the installed files with a way back. Nothing is sent but the
 //! requests to GitHub.
 
-use std::fs::{self, File};
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -12,8 +13,15 @@ use crate::release::{self, Asset, PAGE, Release, allowed};
 
 /// This build's version.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
-/// The files a Windows install is made of, side by side in one folder.
-pub const EXES: [&str; 2] = ["fl-modman.exe", "fl-modman-gui.exe"];
+/// The CLI and the GUI of a Windows install, side by side in one folder.
+pub const CLI_EXE: &str = "fl-modman.exe";
+pub const GUI_EXE: &str = "fl-modman-gui.exe";
+pub const EXES: [&str; 2] = [CLI_EXE, GUI_EXE];
+/// Time limits, in seconds, of the `.sha256` download and of the package download.
+pub const SUMS_SECS: u64 = 60;
+pub const PACKAGE_SECS: u64 = 1800;
+/// The end of every download's temp file name: `<asset>.<pid>.flmm-update`.
+const DOWNLOAD_EXT: &str = ".flmm-update";
 
 /// GitHub's latest published release, within `max_secs`.
 pub fn latest(max_secs: u64) -> Result<Release> {
@@ -32,28 +40,49 @@ fn get(url: &str, out: Option<&Path>, max_secs: u64) -> Result<Vec<u8>> {
     }
 }
 
-/// `curl -fsSL` with a time limit; redirects stay on https.
+/// `curl -fsSL` without the user's `.curlrc`, https only (also after redirects), with a time
+/// limit; a connection that stalls (under 1 KiB/s for 30 s) fails too. curl's own message goes
+/// to stderr; the player sees a plain one.
 fn curl(url: &str, out: Option<&Path>, max_secs: u64) -> Result<Vec<u8>> {
     let mut c = super::host::command(if cfg!(windows) { "curl.exe" } else { "curl" });
-    c.args(["-fsSL", "--proto", "=https,file", "--proto-redir", "=https"]);
+    // `-q` only works as the first argument.
+    c.args([
+        "-q",
+        "-fsSL",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+    ]);
+    c.args([
+        "--connect-timeout",
+        "15",
+        "--speed-limit",
+        "1024",
+        "--speed-time",
+        "30",
+    ]);
     c.arg("--max-time").arg(max_secs.to_string());
     if let Some(out) = out {
         c.arg("-o").arg(out);
     }
     c.arg(url).stdin(Stdio::null());
+    let offline = || input("Couldn't reach GitHub (no internet?). Try again later.");
     let o = c.output().map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => input(
-            "curl was not found: fl-modman uses it to reach GitHub (Windows 10 and later and \
-             most Linux systems have it); install curl, or download the new version from \
-             https://github.com/NoRoboto/fl-modman/releases/latest",
-        ),
-        _ => input(format!("could not run curl: {e}")),
+        io::ErrorKind::NotFound => input(format!(
+            "curl is missing. Install it, or download the new version from {PAGE}."
+        )),
+        _ => {
+            eprintln!("update: could not run curl: {e}");
+            offline()
+        }
     })?;
     match o.status.success() {
         true => Ok(o.stdout),
         false => {
             let why = String::from_utf8_lossy(&o.stderr);
-            Err(input(format!("could not download {url}: {}", why.trim())))
+            eprintln!("update: {url}: {}", why.trim());
+            Err(offline())
         }
     }
 }
@@ -68,57 +97,71 @@ pub enum Install {
 }
 
 impl Install {
-    /// The running install; refused for a Linux build that is not the AppImage, as the only
-    /// Linux package is the AppImage and it would not replace a `fl-modman` binary in place.
+    /// The running install; refused for a build from source (on Linux anything but the
+    /// AppImage, as the only Linux package is the AppImage).
     pub fn current() -> Result<Self> {
-        if cfg!(windows) {
-            let exe = std::env::current_exe().map_err(|e| input(format!("own path: {e}")))?;
-            let dir = exe
+        let exe = std::env::current_exe().map_err(|e| input(format!("own path: {e}")))?;
+        let found = match cfg!(windows) {
+            true => exe
                 .parent()
-                .ok_or_else(|| input("own path has no folder"))?;
-            return Ok(Install::Folder(dir.into()));
-        }
-        match std::env::var_os("APPIMAGE") {
-            Some(p) => Ok(Install::AppImage(p.into())),
-            None => Err(input(format!(
-                "this fl-modman is not the AppImage (a build from source?), so it cannot update \
-                 itself: rebuild it from the new source, or download the AppImage from {PAGE}"
-            ))),
-        }
+                .filter(|d| !cargo_build_dir(d))
+                .map(|d| Install::Folder(d.into())),
+            false => appimage(
+                std::env::var_os("APPIMAGE"),
+                std::env::var_os("APPDIR"),
+                &exe,
+            )
+            .map(Install::AppImage),
+        };
+        found.ok_or_else(|| {
+            input(format!(
+                "This copy was built from source and can't update itself. Download the new \
+                 version from {PAGE}."
+            ))
+        })
     }
 
     /// The GUI to start once the update is in.
     pub fn gui(&self) -> PathBuf {
         match self {
-            Install::Folder(d) => d.join(EXES[1]),
+            Install::Folder(d) => d.join(GUI_EXE),
             Install::AppImage(p) => p.clone(),
         }
     }
 
-    /// The download's temp file, next to the install so the final rename stays on one drive.
-    fn download_path(&self, pkg: &Asset) -> PathBuf {
-        let dir = match self {
-            Install::Folder(d) => d.as_path(),
+    /// The folder the install lives in, where downloads go so the final rename stays on one drive.
+    fn dir(&self) -> &Path {
+        match self {
+            Install::Folder(d) => d,
             Install::AppImage(p) => p.parent().unwrap_or(Path::new(".")),
-        };
-        dir.join(format!("{}.flmm-update", pkg.name))
+        }
     }
 }
 
+/// `$APPIMAGE`, but only when this program runs from the AppImage's mount (`$APPDIR`): both are
+/// set by the AppImage runtime, and a variable left over in the environment of another build
+/// must not make it overwrite that file.
+fn appimage(appimage: Option<OsString>, appdir: Option<OsString>, exe: &Path) -> Option<PathBuf> {
+    let appdir = PathBuf::from(appdir?);
+    let mounted =
+        exe.starts_with(&appdir) || fs::canonicalize(&appdir).is_ok_and(|d| exe.starts_with(d));
+    mounted.then(|| appimage.map(PathBuf::from)).flatten()
+}
+
+/// `…/target/release` or `…/target/debug`: where cargo puts a build from source.
+fn cargo_build_dir(dir: &Path) -> bool {
+    let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_ascii_lowercase());
+    matches!(name(Some(dir)), Some(n) if n == "release" || n == "debug")
+        && name(dir.parent()).is_some_and(|n| n == "target")
+}
+
 /// Downloads `pkg` next to `to`, checks it against the release's `sum` file and swaps it in.
-/// Every temp file is removed whatever happens; a failure leaves the install as it was.
+/// The download is removed whatever happens; a failure leaves the install as it was.
 pub fn install(pkg: &Asset, sum: &Asset, to: &Install) -> Result<()> {
-    let sums = get(&sum.url, None, 60)?;
+    let sums = get(&sum.url, None, SUMS_SECS)?;
     let expected = release::sha256_in(&String::from_utf8_lossy(&sums), &pkg.name)?;
-    let dl = to.download_path(pkg);
-    // Created first so a folder fl-modman cannot write to is said plainly, not as a curl error.
-    File::create(&dl).map_err(|e| {
-        input(format!(
-            "cannot write in {}: {e}; download the new version from {PAGE}",
-            dl.parent().unwrap_or(&dl).display()
-        ))
-    })?;
-    let r = get(&pkg.url, Some(&dl), 1800).and_then(|_| {
+    let dl = new_download(to.dir(), &pkg.name)?;
+    let r = get(&pkg.url, Some(&dl), PACKAGE_SECS).and_then(|_| {
         verify(&dl, &expected)?;
         match to {
             Install::Folder(dir) => replace_exes(dir, &dl),
@@ -129,17 +172,35 @@ pub fn install(pkg: &Asset, sum: &Asset, to: &Install) -> Result<()> {
     r
 }
 
-/// Refuses (and deletes) a download whose SHA-256 is not `expected`.
+/// Creates `<name>.<pid>.flmm-update` in `dir`: a new file, never an existing one or a link.
+/// Created before curl runs so a folder fl-modman cannot write to is said plainly.
+fn new_download(dir: &Path, name: &str) -> Result<PathBuf> {
+    let dl = dir.join(format!("{name}.{}{DOWNLOAD_EXT}", std::process::id()));
+    match OpenOptions::new().write(true).create_new(true).open(&dl) {
+        Ok(_) => Ok(dl),
+        Err(e) => Err(input(format!(
+            "fl-modman can't write to {} ({e}). Move it to a folder you own, or download the \
+             new version from {PAGE}.",
+            dir.display()
+        ))),
+    }
+}
+
+/// Checks that `file`'s SHA-256 is `expected` (both hashes go to stderr when not); the caller
+/// deletes a bad download.
 pub fn verify(file: &Path, expected: &str) -> Result<()> {
     let got = crate::adapters::fs::sha256_file(file)?;
     if got == expected {
         return Ok(());
     }
-    let _ = fs::remove_file(file);
-    Err(input(format!(
-        "the download does not match the release's checksum (sha256 {got}, expected \
-         {expected}); it was deleted and nothing was changed"
-    )))
+    eprintln!(
+        "update: {} has sha256 {got}, the release says {expected}",
+        file.display()
+    );
+    Err(input(
+        "The download was damaged or incomplete, so it was deleted. Nothing was changed. Try \
+         again.",
+    ))
 }
 
 /// Makes `new` executable and renames it over `target` (same folder, so atomic).
@@ -196,7 +257,8 @@ fn extract_exes(zip: &Path, pairs: &[(PathBuf, PathBuf)]) -> Result<()> {
 /// back, so the install is never half old and half new.
 pub fn swap(pairs: &[(PathBuf, PathBuf)]) -> Result<()> {
     // A leftover from an earlier update that cannot go (still running) stops it before any change.
-    for (_, dst) in pairs {
+    // One whose exe is missing is the only copy left: it stays.
+    for (_, dst) in pairs.iter().filter(|(_, dst)| dst.exists()) {
         let old = old_path(dst);
         match fs::remove_file(&old) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io(&old)(e)),
@@ -226,29 +288,65 @@ pub fn swap(pairs: &[(PathBuf, PathBuf)]) -> Result<()> {
     for (dst, had) in done.into_iter().rev() {
         let _ = fs::remove_file(dst);
         if had && fs::rename(old_path(dst), dst).is_err() {
-            stuck.push(old_path(dst).display().to_string());
+            stuck.push(dst);
         }
     }
-    match stuck.is_empty() {
-        true => Err(e),
-        false => Err(input(format!(
-            "{e}; the old version could not be put back: rename {} by hand (drop `.old`)",
-            stuck.join(", ")
-        ))),
-    }
+    let Some((first, rest)) = stuck.split_first() else {
+        return Err(e);
+    };
+    let name = |p: &Path| {
+        p.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let (dir, first) = (first.parent().unwrap_or(Path::new(".")), name(first));
+    let others: Vec<String> = rest.iter().map(|p| name(p)).collect();
+    let also = match others.is_empty() {
+        true => String::new(),
+        false => format!(" (and the same for {})", others.join(", ")),
+    };
+    Err(input(format!(
+        "{e}. The update failed and the old version could not be put back: in {}, rename \
+         {first}.old back to {first}{also}.",
+        dir.display()
+    )))
 }
 
-/// Deletes the `<exe>.old` files an update left beside this program (Windows frees a running
-/// exe only once it exits, so they go at the next start). Elsewhere it does nothing.
+/// Tidies what an update left beside this program at the next start: each `<exe>.old` is
+/// deleted (Windows frees a running exe only once it exits) or, when its exe is missing (the
+/// update stopped half-way), renamed back; and stale downloads (`*.flmm-update`) are deleted.
 pub fn remove_leftovers() {
-    if let (true, Ok(Install::Folder(dir))) = (cfg!(windows), Install::current()) {
-        remove_old_in(&dir);
+    match Install::current() {
+        Ok(Install::Folder(dir)) => {
+            restore_or_remove_old(&dir);
+            remove_downloads(&dir);
+        }
+        Ok(to @ Install::AppImage(_)) => remove_downloads(to.dir()),
+        Err(_) => {}
     }
 }
 
-fn remove_old_in(dir: &Path) {
+fn restore_or_remove_old(dir: &Path) {
     for n in EXES {
-        let _ = fs::remove_file(old_path(&dir.join(n)));
+        let (exe, old) = (dir.join(n), old_path(&dir.join(n)));
+        let _ = match exe.exists() {
+            true => fs::remove_file(&old),
+            false => fs::rename(&old, &exe),
+        };
+    }
+}
+
+/// Every `fl-modman-*.flmm-update` in `dir`, whichever process left it.
+fn remove_downloads(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("fl-modman-") && name.ends_with(DOWNLOAD_EXT) {
+            let _ = fs::remove_file(e.path());
+        }
     }
 }
 
@@ -287,10 +385,12 @@ mod tests {
         fs::write(&f, "abc").unwrap();
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         verify(&f, abc).unwrap();
-        assert!(f.exists(), "a match keeps the download");
         let err = verify(&f, &"0".repeat(64)).unwrap_err().to_string();
-        assert!(err.contains("does not match"), "{err}");
-        assert!(!f.exists(), "a mismatch deletes the download");
+        assert!(err.contains("damaged or incomplete"), "{err}");
+        assert!(
+            f.exists(),
+            "verify only checks: install deletes the download"
+        );
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -316,7 +416,7 @@ mod tests {
         assert!(!d.join("LICENSE").exists(), "only the exes are taken");
         assert!(!d.join("fl-modman.exe.flmm-new").exists());
         // The next start deletes the old ones.
-        remove_old_in(&d);
+        restore_or_remove_old(&d);
         assert!(!d.join("fl-modman.exe.old").exists());
         assert!(!d.join("fl-modman-gui.exe.old").exists());
         assert_eq!(read(&d.join("fl-modman.exe")), "new cli");
@@ -388,25 +488,86 @@ mod tests {
         assert!(err.contains("refusing"), "{err}");
     }
 
-    /// curl itself, on a local file (never the network); skipped where curl is missing.
-    #[cfg(unix)]
     #[test]
-    fn curl_fetches_to_memory_and_to_a_file() {
-        if super::super::host::command("curl")
-            .arg("--version")
-            .output()
-            .is_err()
-        {
-            return;
-        }
-        let d = scratch("curl");
-        fs::write(d.join("src"), "payload").unwrap();
-        let url = format!("file://{}", d.join("src").display());
-        assert_eq!(curl(&url, None, 5).unwrap(), b"payload");
-        curl(&url, Some(&d.join("dst")), 5).unwrap();
-        assert_eq!(read(&d.join("dst")), "payload");
-        let missing = format!("file://{}", d.join("nope").display());
-        assert!(curl(&missing, None, 5).is_err());
+    fn a_start_after_a_half_done_swap_puts_the_missing_exe_back() {
+        let d = scratch("halfdone");
+        // The swap stopped after renaming the GUI away: only its `.old` is left.
+        fs::write(d.join("fl-modman.exe"), "cli").unwrap();
+        fs::write(d.join("fl-modman.exe.old"), "older cli").unwrap();
+        fs::write(d.join("fl-modman-gui.exe.old"), "old gui").unwrap();
+        restore_or_remove_old(&d);
+        assert_eq!(read(&d.join("fl-modman.exe")), "cli");
+        assert!(!d.join("fl-modman.exe.old").exists());
+        assert_eq!(read(&d.join("fl-modman-gui.exe")), "old gui");
+        assert!(!d.join("fl-modman-gui.exe.old").exists());
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_start_deletes_stale_downloads_of_any_process() {
+        let d = scratch("stale");
+        let stale = [
+            "fl-modman-0.5.0-windows-x86_64.zip.123.flmm-update",
+            "fl-modman-0.5.0-x86_64.AppImage.9.flmm-update",
+        ];
+        for n in stale {
+            fs::write(d.join(n), "partial").unwrap();
+        }
+        fs::write(d.join("notes.flmm-update"), "not ours").unwrap();
+        fs::write(d.join("fl-modman.exe"), "cli").unwrap();
+        remove_downloads(&d);
+        assert!(stale.iter().all(|n| !d.join(n).exists()));
+        assert!(d.join("notes.flmm-update").exists() && d.join("fl-modman.exe").exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_download_never_reuses_an_existing_file() {
+        let d = scratch("newdl");
+        let dl = new_download(&d, "pkg").unwrap();
+        assert!(dl.ends_with(format!("pkg.{}.flmm-update", std::process::id())));
+        // Already there (or a link planted there): refused, and left alone.
+        fs::write(&dl, "someone else's").unwrap();
+        let err = new_download(&d, "pkg").unwrap_err().to_string();
+        assert!(err.contains("can't write to"), "{err}");
+        assert_eq!(read(&dl), "someone else's");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn appimage_only_when_running_from_its_mount() {
+        let os = |s: &str| Some(OsString::from(s));
+        let exe = Path::new("/tmp/.mount_flmXYZ/usr/bin/fl-modman-gui");
+        assert_eq!(
+            appimage(
+                os("/home/p/fl-modman.AppImage"),
+                os("/tmp/.mount_flmXYZ"),
+                exe
+            ),
+            Some(PathBuf::from("/home/p/fl-modman.AppImage"))
+        );
+        // A variable left in the environment of a build from source.
+        let built = Path::new("/home/p/src/target/release/fl-modman-gui");
+        assert_eq!(
+            appimage(
+                os("/home/p/fl-modman.AppImage"),
+                os("/tmp/.mount_flmXYZ"),
+                built
+            ),
+            None
+        );
+        assert_eq!(appimage(os("/home/p/fl-modman.AppImage"), None, exe), None);
+        assert_eq!(appimage(None, os("/tmp/.mount_flmXYZ"), exe), None);
+    }
+
+    #[test]
+    fn a_cargo_build_folder_is_a_source_build() {
+        let root = PathBuf::from("C:").join("src").join("fl-modman");
+        assert!(cargo_build_dir(&root.join("target").join("release")));
+        assert!(cargo_build_dir(&root.join("target").join("debug")));
+        assert!(!cargo_build_dir(
+            &PathBuf::from("C:").join("Games").join("fl-modman")
+        ));
+        assert!(!cargo_build_dir(&root.join("release")));
     }
 }
