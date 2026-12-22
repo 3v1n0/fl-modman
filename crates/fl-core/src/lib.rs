@@ -6,6 +6,7 @@
 //! file formats, `ports` + `adapters` the host OS, `workspace` the state next to the game.
 
 mod adapters;
+pub mod catalog;
 pub mod codec;
 mod domain;
 pub mod error;
@@ -14,7 +15,7 @@ pub mod logs;
 pub mod ports;
 pub mod workspace;
 
-pub use adapters::fs::canonical;
+pub use adapters::fs::{canonical, sha256_file};
 pub use adapters::{HOST, detect, update};
 pub use codec::graphics;
 pub use domain::{base, build, hash, manifest, paths, plan, release, target};

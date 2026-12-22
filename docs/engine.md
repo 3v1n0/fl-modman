@@ -28,7 +28,9 @@ fl-modman init <game> [--prefix <pfx>]   # workspace + base snapshot
 export FL_MODMAN=<workspace>             # or pass -w <workspace> to every command below
 fl-modman import <archive|dir> [--type livecpk|lua|stadium|download|loose] [--team <id>[,<slot>]] [--root <path>]...
                  [--manifest <mod.toml>]  # e.g. catalog/<id>/mod.toml instead of a generated one
-fl-modman list | enable <id> | disable <id> | move <id> <index> | remove <id>
+                 [--update <id>]          # the new version of <id>: takes its place, <id> is switched off
+fl-modman list [--versions]              # position, on/off, id; --versions adds each mod's version
+fl-modman enable <id> | disable <id> | move <id> <index> | remove <id>
 fl-modman usage                          # disk usage per mod, totals, reclaimable, filesystem warning
 fl-modman remove --disabled [--yes]      # every disabled, unapplied mod + staging/ leftovers
 fl-modman apply [--yes]                  # without --yes: print the plan only
@@ -185,6 +187,76 @@ stadium manifest is an error. `--manifest` copies the given `mod.toml` instead o
 the payload as staged (every `put.from` matches a file; a folder of loose files is staged under `game/`), and when a `from` matches nothing the error lists the staged top folders. The mod is built in `staging/` and moved to `mods/` only once its
 `mod.toml` loads; it is enabled at the bottom of the list.
 
+**A file fl-modman does not know.** When neither the catalog nor a given `mod.toml` says how a mod installs, import
+installs it by its detected type and says the install was guessed: `Imported::notice` returns the lines the CLI
+prints as `note:` and the GUI shows in the preview. It labels each program file (`.dll`, `.exe`, `.asi`) and each
+compiled Lua file (first bytes `1B 4C`, whatever its name) in the package, at most eight, since those are often
+built for one game version and can fail on another. The labels are hints, not a guarantee: plain Lua can load code
+from any file. Each front end then says how to step back in its own words: the CLI prints the `disable` and `apply`
+commands when the mod is on, the GUI names the switch and the button. File names are printed without control
+characters or direction overrides. A known archive or a given manifest gets no note; an archive the catalog knows
+still gets one when `--root` or `--type` overrides its recipe, because the install is then a guess. The note is not
+saved: it shows only at import.
+
+**Mod versions.** Version 1 and version 2 of a mod are two mods to the engine: each import is its own immutable
+`mods/<id>/` with its own `mod.toml`, so a generation made with version 1 keeps rolling back to it. Three things
+sit on top of that; `state.toml`, `mod.toml` and `history/` are unchanged.
+
+- *The catalog knows releases.* `catalog/<id>/releases.toml` (fields: `catalog/README.md`, "Releases") lists each
+  published archive of a mod: version, file name, SHA-256, the `--root` value(s) and `--type` its import needs,
+  and which manifest file of the folder fits it. Releases with one layout share a manifest; a release that
+  installs more, or elsewhere, names its own (`mod-<version>.toml`). `crates/fl-core/build.rs` embeds the `.toml`
+  files of every folder that has a `releases.toml` (`include_str!`, no dependency), and `Catalog::builtin` parses
+  them; `Catalog::load(<dir>)` reads the same shape from disk (`FL_MODMAN_CATALOG=<dir>` makes the CLI use it, and
+  the CLI says so on stderr). Both list the folders with `catalog/files.rs`: a symbolic link anywhere it looks, or a
+  folder it cannot read, is an error, so the build fails instead of embedding a file from outside the catalog or
+  an empty catalog. Loading checks every entry: 64 lowercase hex digits, a hash listed once in the whole catalog,
+  an existing manifest that parses, a known type with a single root, normalized roots, one `name` per catalog mod
+  and no name shared by two, and no control character in a version, name or archive name (they are printed). A bad
+  entry is an error of the import that needed the catalog, never a panic. The import takes a loader
+  (`Options::catalog`) and calls it at most once, only when the catalog can change the outcome: an archive with
+  none of `--manifest`, `--root`, `--type`, or an import that looks like another version of an installed mod
+  (below). `list` prints versions only with `--versions`: its plain lines are what earlier releases printed.
+- *Recognition.* `import <archive>` with none of `--manifest`, `--root`, `--type` hashes the archive (SHA-256, the
+  hash `sha256sum` prints) and looks it up. A known archive is imported with the release's roots, type and
+  manifest, the manifest's `version` set to the release's, and the CLI prints `This is <name> <version>:
+  fl-modman knows this file.` first. With any of the three flags the catalog is not consulted and nothing is hashed; an unknown
+  archive, and a folder, import as before. `FL_MODMAN_TIMING=1` prints the hash time (`recognise`).
+- *Update.* `import <archive> --update <id>` imports the archive as a new mod, inserts it at the position of
+  `<id>`, gives it the on/off state `<id>` had, and switches `<id>` off. Nothing of `<id>` is touched: its payload
+  stays for rollback until `remove --disabled` (which deletes a mod once it is off and the last complete generation
+  does not use it). The import-time conflict check runs on the list as it will be, so the two versions never
+  count as overlapping. If the archive's name gives an id that is taken (the author kept the file name), the new
+  mod is `<id>-2`, `-3`, …; without `--update` a taken id is still refused. `--update` works for any archive or
+  folder, recognised or not, and with `--type`, `--root` or `--manifest`. It is refused when the archive is a
+  release of one catalog mod and `<id>` is another (`<id> is <name>, and this file is …`). An older release may
+  replace a newer one; the CLI says `replaces 2.0 with 1.0`, then that the game is unchanged until `apply`.
+- *No silent duplicate.* Three refusals, each a typed error (`Error::AlreadyInstalled`, `OtherVersion`,
+  `MaybeNewer`) whose text names no command; `fl-cli` adds the command to run, built from the command line it was
+  given, with every argument that is not plain letters, digits, `-` or `_` in single quotes (a file name cannot
+  run as shell when pasted; on Windows the quoting is PowerShell's). The GUI shows the text on its banner.
+  - A recognised archive whose version is in the list and on: `Focus 1.0 is already installed (focus-v1). Nothing
+    to do.` (exit 0). The same when that version is switched off and no other is on: it says to switch it on.
+  - A recognised archive while another version of that catalog mod is on:
+    `You have Focus 1.0 (focus-v1). This file is Focus 2.0.`, then `To replace it with Focus 2.0, run:` and the
+    `--update` command on its own line. Switch the old one off first to keep both in the list.
+  - An archive or folder that is not recognised, when an enabled mod has its manifest `name`, or shares at least
+    half of the files of the larger of the two, and that mod's `name` is a catalog mod's: `This may be a newer
+    Focus that fl-modman does not know yet: …`, the `--update` command, and what to do if it is a different mod
+    (switch the other off, import, switch it on again). This check also runs with `--root`, `--type` or
+    `--manifest`, which an unknown version usually needs.
+
+  "Same catalog mod" means the installed `mod.toml` has the `name` of that catalog mod's manifests (so a mod
+  imported earlier with `--manifest catalog/<id>/mod.toml` counts too; a mod imported by detection has a generated
+  name and does not).
+
+Why this shape: `mod.toml` refuses unknown keys and is copied into workspaces, so release data (hashes, roots,
+type) cannot live in it without a format change; a file beside it can. Rejected: one catalog folder per version
+(the previous `cloth-fx-1-1-rc`): it repeats `SOURCE.md` and the manifest for every build of a mod that changes
+weekly, and nothing ties the folders together, so "this archive is a newer version of that installed mod" cannot
+be said. Also rejected: recording the catalog id of a mod in `state.toml` or a new file in `mods/<id>/` (a format
+change for something the manifest `name` already tells).
+
 **Hide.** A mod that asks the user to remove a stock file ("remove dt18_all.cpk in Data Folder") says so in its
 `mod.toml`: `hide = ["@data/dt18_all.cpk"]` (any `@root/path`). A managed document or user file, a folder, a path
 with `..` or not under a root, a file the mod also puts and the target's `exe` and `version_file` (`FL_2027.exe`,
@@ -321,6 +393,7 @@ it. The public API stays flat (`fl_core::{build, plan, manifest, import, setting
 
 | Layer | Files | Contents |
 |---|---|---|
+| `catalog.rs`, `build.rs` | | The catalog's releases: `releases.toml` parsing and checks, lookup by SHA-256, the copy embedded at build time. |
 | `domain/` | `paths target base build plan manifest hash release` | Pure model: no filesystem, no processes. `targets/fl27.toml`, tree manifests and the base snapshot type, `mod.toml` → `Package` (`Package::new` validates), build (desired tree, documents, conflicts), plan; the release JSON, version order and package per platform. |
 | `kinds/` | `livecpk lua stadium download loose` | One `ModKind` per mod type: `detect` (confidence that an extracted root is this kind), `contribute` (payload layout, puts, `cpk_root`/`lua_module`/`map_teams`), `describe` (label, `--type` value). `KINDS` is a static registry; no runtime loading. |
 | `codec/` | `sider_ini map_teams settings_dat graphics` | Byte-exact codecs (`render(parse(x)) == x`; binary files write only documented bytes). |
@@ -337,7 +410,7 @@ cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
 
 Tests run on synthetic trees copied into the cargo tmpdir (never a real game): codec round trips, fixture plans,
-conflicts, T5/T7 property tests (seeded xorshift), import of each type (wrappers, ambiguity, zip, 7z, a Stadium Server folder, `--team` misuse, `--manifest`), apply →
+conflicts, T5/T7 property tests (seeded xorshift), import of each type (wrappers, ambiguity, zip, 7z, a Stadium Server folder, `--team` misuse, `--manifest`), mod versions (recognition by hash, explicit flags, two layouts of one mod, `--update`, rollback to the old version; synthetic archives and catalog), apply →
 disable all → rollback byte-identical round trip, crash recovery, drift refuse/restore/accept, a base file no mod touches changing without blocking apply or rollback, hardlink vs copy, the
 running-game check, a synthetic 612-byte `settings.dat` and 19-byte `GRAPHICS000000` (the spec's preset rows byte for byte), discovery on a synthetic home, the payload index (plan unchanged by a same-size payload edit that `check` reports,
 lazy index migration), the lazy base (init reads no file contents, touched base files hashed and kept, size/mtime

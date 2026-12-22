@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use fl_core::catalog::Catalog;
 use fl_core::detect::OVERRIDES;
 use fl_core::error::input;
-use fl_core::import::{Options, import};
+use fl_core::import::{Options, import, printable};
 use fl_core::kinds::Kind;
 use fl_core::plan::{Plan, human_size};
 use fl_core::usage::{ModUsage, Usage};
 use fl_core::workspace::Workspace;
-use fl_core::{Result, detect, graphics, hash, settings};
+use fl_core::{Error, Result, detect, graphics, hash, settings};
 
 #[derive(Parser)]
 #[command(
@@ -45,7 +46,7 @@ enum Cmd {
         #[arg(long)]
         prefix: Option<PathBuf>,
     },
-    /// Import a mod archive (zip, 7z, rar) or folder, enabled at the bottom (it wins).
+    /// Import a mod archive (zip, 7z, rar) or folder, enabled at the bottom (it wins); a file fl-modman knows needs no options.
     Import {
         src: PathBuf,
         #[arg(long = "type")]
@@ -61,9 +62,16 @@ enum Cmd {
         /// Use this mod.toml (e.g. catalog/<id>/mod.toml) instead of generating one.
         #[arg(long)]
         manifest: Option<PathBuf>,
+        /// Replace mod <ID> with this file: it takes <ID>'s place in the list, and <ID> is switched off and kept.
+        #[arg(long, value_name = "ID")]
+        update: Option<String>,
     },
     /// Show the mod list (the lower mod wins).
-    List,
+    List {
+        /// Also show each mod's version, after its id.
+        #[arg(long)]
+        versions: bool,
+    },
     Enable {
         id: String,
     },
@@ -136,10 +144,87 @@ fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("{}", refusal(&e).unwrap_or(format!("error: {e}")));
             ExitCode::FAILURE
         }
     }
+}
+
+/// `arg` for a shell command line: single-quoted unless it is only letters, digits, `-` and `_`.
+fn quote(arg: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if !arg.is_empty() && arg.chars().all(plain) {
+        return arg.into();
+    }
+    // shortcut: PowerShell's escape on Windows; cmd.exe would need double quotes.
+    let quote = if cfg!(windows) { "''" } else { r"'\''" };
+    let shown = |c: char| if c.is_control() { '?' } else { c };
+    let arg: String = arg.chars().map(shown).collect();
+    format!("'{}'", arg.replace('\'', quote))
+}
+
+/// The command line of this run, before `import` or whole, with `more` after it.
+fn command(whole: bool, more: &[&str]) -> String {
+    let args = std::env::args_os().skip(1);
+    let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+    command_from(&args, whole, more)
+}
+
+fn command_from(args: &[String], whole: bool, more: &[&str]) -> String {
+    // The word `import` after -w is the workspace's name, not the command.
+    let value = |i: usize| i > 0 && matches!(args[i - 1].as_str(), "-w" | "--workspace");
+    let import = (0..args.len()).find(|&i| args[i] == "import" && !value(i));
+    let dashes = args.iter().position(|a| a == "--");
+    // Options stop at `--`: what is added goes before it.
+    let cut = match whole {
+        true => dashes.unwrap_or(args.len()),
+        false => import.unwrap_or(args.len()),
+    };
+    let rest = if whole { &args[cut..] } else { &[] };
+    // A workspace option written after `import` still belongs to the other command.
+    let end = dashes.map_or(args.len(), |d| d.max(cut));
+    let glued = |a: &str| a.starts_with("--workspace=") || (a.starts_with("-w") && a.len() > 2);
+    let late = |i: &usize| !whole && (value(*i) || value(*i + 1) || glued(&args[*i]));
+    let late = (cut..end).filter(late).map(|i| args[i].as_str());
+    let words = args[..cut].iter().map(String::as_str).chain(late);
+    let words = words
+        .chain(more.iter().copied())
+        .chain(rest.iter().map(String::as_str));
+    let words: Vec<String> = words.map(quote).collect();
+    format!("  fl-modman {}", words.join(" "))
+}
+
+/// An import that stopped for the player to decide: what they have, and the command to run.
+fn refusal(e: &Error) -> Option<String> {
+    let update = |id: &str| command(true, &["--update", id]);
+    Some(match e {
+        Error::AlreadyInstalled {
+            name, version, id, ..
+        } => format!(
+            "{name} {version} is already in your list, switched off ({id}).\n\
+             To switch it on, run:\n{}",
+            command(false, &["enable", id])
+        ),
+        Error::OtherVersion {
+            name,
+            have,
+            new,
+            id,
+        } => format!(
+            "You have {name} {have} ({id}). This file is {name} {new}.\n\
+             To replace it with {name} {new}, run:\n{}",
+            update(id)
+        ),
+        Error::MaybeNewer { name, have, id } => format!(
+            "This may be a newer {name} that fl-modman does not know yet: it has the same \
+             name or files as {name} {have} ({id}), which you have.\n\
+             To replace {name} {have} with this file, run:\n{}\n\
+             If it is a different mod, switch {id} off, import this file, and switch {id} on \
+             again.",
+            update(id)
+        ),
+        _ => return None,
+    })
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -177,18 +262,57 @@ fn run(cli: Cli) -> Result<()> {
             team,
             root,
             manifest,
+            update,
         } => {
             let roots: Vec<&str> = root.iter().map(String::as_str).collect();
             let (team, manifest) = (team.as_deref(), manifest.as_deref());
+            // FL_MODMAN_CATALOG: a catalog folder to use instead of the built-in one.
+            let catalog = || match std::env::var_os("FL_MODMAN_CATALOG") {
+                Some(dir) => {
+                    let dir = Path::new(&dir);
+                    eprintln!("FL_MODMAN_CATALOG: using the catalog in {}", dir.display());
+                    Catalog::load(dir)
+                }
+                None => Catalog::builtin(),
+            };
             let opt = Options {
                 kind,
                 team,
                 roots: &roots,
                 manifest,
+                catalog: Some(&catalog),
+                update: update.as_deref(),
             };
-            let m = import(&mut ws, &src, opt)?;
+            let m = match import(&mut ws, &src, opt) {
+                // Nothing to do is not a failure.
+                Err(e @ Error::AlreadyInstalled { on: true, .. }) => {
+                    println!("{e}");
+                    return Ok(());
+                }
+                m => m?,
+            };
+            if let Some(r) = &m.release {
+                let (name, version) = (&r.name, &r.version);
+                println!("This is {name} {version}: fl-modman knows this file.");
+            }
             let (id, kind, root, n) = (&m.id, m.kind, &m.root, m.files.len());
-            println!("imported {id} ({kind:?}, root {root}): {n} file(s), enabled last");
+            let on = if ws.state.disabled.contains(id) {
+                "disabled"
+            } else {
+                "enabled"
+            };
+            let plain = |v: String| v.chars().filter(|c| !c.is_control()).collect::<String>();
+            let version = |id: &str| ws.manifest(id).ok().and_then(|m| m.version).map(plain);
+            let place = match &update {
+                Some(old) => match (version(old), version(id)) {
+                    (Some(a), Some(b)) => {
+                        format!("{on} in place of {old} (now disabled): replaces {a} with {b}")
+                    }
+                    _ => format!("{on} in place of {old} (now disabled)"),
+                },
+                None => "enabled last".into(),
+            };
+            println!("imported {id} ({kind:?}, root {root}): {n} file(s), {place}");
             m.files.iter().take(10).for_each(|f| println!("  + {f}"));
             m.hidden.iter().for_each(|f| println!("  - hide {f}"));
             m.absent
@@ -198,17 +322,34 @@ fn run(cli: Cli) -> Result<()> {
                 .iter()
                 .for_each(|r| println!("  map_teams: {r}"));
             for c in &m.conflicts {
-                println!("  ! {c} (e.g. {})", c.items[0]);
+                let line = format!("  ! {c} (e.g. {})", c.items[0]);
+                println!("{}", printable(&line));
+            }
+            m.notice().iter().for_each(|n| println!("  note: {n}"));
+            if m.guessed && !ws.state.disabled.contains(&m.id) {
+                println!("  note: if the game then does not start, switch the mod off with:");
+                println!("{}", command(false, &["disable", &m.id]));
+                println!("{}", command(false, &["apply", "--yes"]));
+            }
+            if update.is_some() {
+                println!("The game is unchanged until you run `fl-modman apply --yes`.");
             }
         }
-        Cmd::List => {
+        Cmd::List { versions } => {
             for (i, m) in ws.state.mods.iter().enumerate() {
                 let on = if ws.state.disabled.contains(m) {
                     " "
                 } else {
                     "x"
                 };
-                println!("{i:3}  [{on}] {m}");
+                let version = versions.then(|| ws.manifest(m).ok()?.version);
+                let version = version.flatten().unwrap_or_default();
+                // A version is free text of a mod.toml: no control characters on the terminal.
+                let version: String = version.chars().filter(|c| !c.is_control()).collect();
+                match version.is_empty() {
+                    true => println!("{i:3}  [{on}] {m}"),
+                    false => println!("{i:3}  [{on}] {m}  {version}"),
+                }
             }
         }
         Cmd::Enable { id } => {
@@ -542,4 +683,41 @@ fn update(yes: bool, tag: Option<String>) -> Result<()> {
     install(&d, &to, &std::sync::atomic::AtomicBool::new(false))?;
     println!("fl-modman {version} is installed. If the GUI is open, restart it.");
     Ok(())
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::command_from;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_option_goes_before_a_double_dash_and_a_workspace_named_import_is_kept() {
+        let a = args(&["import", "--", "-dash v2.zip"]);
+        assert_eq!(
+            command_from(&a, true, &["--update", "focus-v1"]),
+            "  fl-modman import --update focus-v1 -- '-dash v2.zip'"
+        );
+        for w in ["-w", "--workspace"] {
+            let a = args(&[w, "import", "import", "x.zip"]);
+            let want = format!("  fl-modman {w} import enable focus-v1");
+            assert_eq!(command_from(&a, false, &["enable", "focus-v1"]), want);
+        }
+    }
+
+    #[test]
+    fn a_workspace_given_after_import_stays_in_the_other_command() {
+        for (given, kept) in [
+            (&["import", "x.zip", "-w", "my ws"][..], "-w 'my ws'"),
+            (&["import", "--workspace", "ws", "x.zip"], "--workspace ws"),
+            (&["import", "--workspace=ws", "x.zip"], "'--workspace=ws'"),
+            (&["import", "-wws", "x.zip"], "-wws"),
+            (&["import", "--", "-w", "x.zip"], ""),
+        ] {
+            let want = format!("  fl-modman {kept} disable x").replace("  disable", " disable");
+            assert_eq!(command_from(&args(given), false, &["disable", "x"]), want);
+        }
+    }
 }

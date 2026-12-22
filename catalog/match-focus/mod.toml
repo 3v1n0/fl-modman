@@ -1,0 +1,14 @@
+name = "Match Focus"
+lua_module = ["MatchFocus.lua"]
+
+[[put]]
+from = "game/modules/MatchFocus.lua"
+to = "@modules/MatchFocus.lua"
+
+[[put]]
+from = "game/modules/MatchFocus.ini"
+to = "@modules/MatchFocus.ini"
+
+[[put]]
+from = "game/content/bodycam/"
+to = "@sider/content/bodycam/"

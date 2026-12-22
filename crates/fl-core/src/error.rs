@@ -56,6 +56,39 @@ pub enum Error {
     /// Import of a stadium without a team.
     #[error("a stadium needs --team <id>[,<slot>]")]
     NeedsTeam,
+    /// Import of a known file that is already mod `id` of the list (`on`: enabled).
+    #[error("{name} {version} is already {}", match on {
+        true => format!("installed ({id}). Nothing to do."),
+        false => format!("in your list, switched off ({id}). Switch it on instead of importing it again."),
+    })]
+    AlreadyInstalled {
+        name: String,
+        version: String,
+        id: String,
+        on: bool,
+    },
+    /// Import of a known file while mod `id`, another version (`have`) of the same mod, is on.
+    #[error(
+        "You have {name} {have} ({id}). This file is {name} {new}. To replace it, switch {id} \
+         off and add this file again."
+    )]
+    OtherVersion {
+        name: String,
+        have: String,
+        new: String,
+        id: String,
+    },
+    /// Import of an unknown file with the name or files of mod `id`, a known mod that is on.
+    #[error(
+        "This may be a newer {name} that fl-modman does not know yet: it has the same name or \
+         files as {name} {have} ({id}), which you have. To replace it, switch {id} off and add this file \
+         again."
+    )]
+    MaybeNewer {
+        name: String,
+        have: String,
+        id: String,
+    },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

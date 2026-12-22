@@ -1,0 +1,7 @@
+# Fields: catalog/README.md, "Releases".
+[[release]]
+version = "2.1.17"
+archive = "MatchFocus_v2.1.17.zip"
+sha256 = "0695ab2d29646e5aecf98cedb2331d5bfea8307281856f814df8a8232e5d25d4"
+root = ["MatchFocus_v2.1.17/SiderAddons"]
+type = "loose"
