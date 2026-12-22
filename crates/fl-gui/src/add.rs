@@ -128,15 +128,13 @@ fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
                 let notice = m.notice();
                 if let Some((first, rest)) = notice.split_first() {
                     ui.label(head(format!("⚠ {first}"), ui::WARNING));
+                    ui.label(
+                        "If the game does not start: switch it off in My mods, then Apply changes.",
+                    );
                     let (more, tied): (Vec<_>, Vec<_>) =
                         rest.iter().partition(|n| n.ends_with(" more"));
                     tied.iter().for_each(|n| ui::badge(ui, n));
                     more.iter().for_each(|n| drop(ui.weak(n.as_str())));
-                    let id = &m.id;
-                    ui.weak(format!(
-                        "If the game does not start: switch {id} off in My mods, then press Apply \
-                 changes."
-                    ));
                 } else if m.release.is_some() {
                     ui.label(head("fl-modman knows this file".into(), ui::ON));
                 }
