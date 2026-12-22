@@ -181,7 +181,12 @@ fn command_from(args: &[String], whole: bool, more: &[&str]) -> String {
         false => import.unwrap_or(args.len()),
     };
     let rest = if whole { &args[cut..] } else { &[] };
-    let words = args[..cut].iter().map(String::as_str);
+    // A workspace option written after `import` still belongs to the other command.
+    let end = dashes.map_or(args.len(), |d| d.max(cut));
+    let glued = |a: &str| a.starts_with("--workspace=") || (a.starts_with("-w") && a.len() > 2);
+    let late = |i: &usize| !whole && (value(*i) || value(*i + 1) || glued(&args[*i]));
+    let late = (cut..end).filter(late).map(|i| args[i].as_str());
+    let words = args[..cut].iter().map(String::as_str).chain(late);
     let words = words
         .chain(more.iter().copied())
         .chain(rest.iter().map(String::as_str));
@@ -698,6 +703,20 @@ mod command_tests {
             let a = args(&[w, "import", "import", "x.zip"]);
             let want = format!("  fl-modman {w} import enable focus-v1");
             assert_eq!(command_from(&a, false, &["enable", "focus-v1"]), want);
+        }
+    }
+
+    #[test]
+    fn a_workspace_given_after_import_stays_in_the_other_command() {
+        for (given, kept) in [
+            (&["import", "x.zip", "-w", "my ws"][..], "-w 'my ws'"),
+            (&["import", "--workspace", "ws", "x.zip"], "--workspace ws"),
+            (&["import", "--workspace=ws", "x.zip"], "'--workspace=ws'"),
+            (&["import", "-wws", "x.zip"], "-wws"),
+            (&["import", "--", "-w", "x.zip"], ""),
+        ] {
+            let want = format!("  fl-modman {kept} disable x").replace("  disable", " disable");
+            assert_eq!(command_from(&args(given), false, &["disable", "x"]), want);
         }
     }
 }
