@@ -1,0 +1,7 @@
+# Fields: catalog/README.md, "Releases". No sha256 yet: this archive is not recognised until
+# its hash is added (sha256sum Cloth_FX_1.1-rc.zip).
+[[release]]
+version = "1.1-rc"
+archive = "Cloth_FX_1.1-rc.zip"
+root = ["."]
+type = "loose"

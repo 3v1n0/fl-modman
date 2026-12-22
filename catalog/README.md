@@ -10,6 +10,10 @@ when the mod needs `--root` or `--type`). Import with:
 fl-modman import <downloaded archive> --manifest catalog/<id>/mod.toml
 ```
 
+A folder with a `releases.toml` ([Releases](#releases)) lists the mod's versions. An archive whose SHA-256 is in it
+needs no flags: `fl-modman import <downloaded archive>` says `recognised: <name> <version> (catalog)` and uses the
+right manifest, root and type. These folders are compiled into the binary, so this works without the repository.
+
 FL27 column:
 
 - verified: imported and applied with fl-modman on SP Football Life 2027 (ROG Ally, Bazzite).
@@ -18,14 +22,15 @@ FL27 column:
 
 | Mod | Type | FL27 | Source |
 |---|---|---|---|
-| [Cloth FX 1.1-rc](cloth-fx-1-1-rc) | Lua module + DLL | verified | [video](https://youtu.be/y8AvOylMSQk) |
-| [Offside VAR 1.0-rc](offside-var-1-0-rc) | Lua module + livecpk + ReShade add-on | verified | [video](https://www.youtube.com/watch?v=RPtgnXa21W4) |
+| [Cloth FX](cloth-fx) (1.1-rc) | Lua module + DLL | verified | [video](https://youtu.be/y8AvOylMSQk) |
+| [Offside VAR](offside-var) (1.0-rc) | Lua module + livecpk + ReShade add-on | verified | [video](https://www.youtube.com/watch?v=RPtgnXa21W4) |
 | [Next Gen Graphics 2026](next-gen-graphics) | livecpk | verified | [pesmodding](https://www.pesmodding.com/2026/04/pes-2021-next-gen-graphics-2026-by.html) |
 | [Spotify Camp Nou 2026](spotify-camp-nou-2026) | stadium | verified | [pesmodding](https://www.pesmodding.com/2026/10/pes-2021-spotify-camp-nou-2026.html) |
 | [Machete Immersive indicators](machete-immersive-indicators) | livecpk | verified | no public page |
 | [Mariano Closs V5 (English slot)](mariano-closs-v5-eng) | livecpk | verified | no public page |
 | [PS9 Ignite Soccer V15 Ultra F1](ps9-ignite-soccer) | exe + cpk + livecpk + Lua modules | verified | [evoweb](https://evoweb.uk/threads/%F0%9F%91%91-ps9-ignite-soccer-v15-ultra-basefile-fx21-sim33-fl_2026-2027-cpy-steam.107318/) |
 | [Machete Immersive camera angles](machete-immersive-camera) | Lua module | claimed | no public page |
+| [Match Focus](match-focus) (2.1.17, recognised) | Lua module + DLL | claimed | no public page recorded |
 | [Boots & Gloves Pack October 2026](boot-root-october-2026) | livecpk | claimed | [pesmodding](https://www.pesmodding.com/2026/10/pes-2021-boots-gloves-pack-boot-root.html) |
 | [Christian Pulisic face](christian-pulisic-face) | livecpk (faces) | claimed | [pesmodding](https://www.pesmodding.com/2026/10/pes-2021-christian-pulisic-face-ac.html) |
 | [Erling Haaland face](erling-haaland-face) | livecpk (faces) | claimed | [pesmodding](https://www.pesmodding.com/2026/10/pes-2021fl-2026-erling-haaland-short.html) |
@@ -46,3 +51,37 @@ Mods fl-modman will not install (opaque `.exe` installers, whole `sider.ini` fil
 [EXCLUDED.md](EXCLUDED.md) with the reason.
 
 To add a mod, see [For AI agents](../README.md#for-ai-agents) in the main README.
+
+## Releases
+
+One catalog folder is one mod, whatever its version. `releases.toml` beside `mod.toml` has one `[[release]]` per
+archive the author published:
+
+```toml
+[[release]]
+version = "2.1.17"                          # written into the imported mod.toml; `fl-modman list` shows it
+archive = "MatchFocus_v2.1.17.zip"          # the file name as downloaded, for people (never a link)
+sha256 = "0695ab2d…"                        # sha256sum <archive>: 64 lowercase hex digits; this is what is recognised
+root = ["MatchFocus_v2.1.17/SiderAddons"]   # optional: the --root value(s); without it the root is detected
+type = "loose"                              # optional: the --type value (one root only)
+manifest = "mod.toml"                       # optional: the manifest file in this folder, default mod.toml
+```
+
+To add a release:
+
+1. `sha256sum <archive>` and add a `[[release]]` with it. The same archive under another file name is the same
+   release; two different files of one version (the author repacked it) are two entries.
+2. Same layout as an existing release: name the same `manifest`. The wrapper folder usually carries the version, so
+   put it in `root` and keep the manifest's `from` paths free of it. A release may leave `sha256` out until someone
+   has the archive: it documents the root and type, and is not recognised.
+3. Different layout (a new DLL, files that moved): `mod.toml` becomes the manifest of the newest layout and the
+   older one is kept as `mod-<version>.toml`, named by the older releases' `manifest`. `from` paths follow the
+   staged payload (`type = "loose"` stages the root under `game/`), as with `--manifest`.
+4. Every manifest of the folder has the same `name`, and no other catalog folder uses it: an installed mod is known
+   to come from this catalog mod by that name. Leave `version` out of a manifest: the release sets it.
+5. `cargo test -p fl-core --test catalog` checks every entry (hash format, a hash listed once, the manifest file
+   exists and loads, type, roots, names). To try a release without rebuilding:
+   `FL_MODMAN_CATALOG=catalog fl-modman import <archive>`.
+
+When the new version must replace files the old one placed elsewhere (old ReShade files next to the exe, say),
+nothing extra is needed: the old version is its own mod, and switching it off removes exactly what it placed.

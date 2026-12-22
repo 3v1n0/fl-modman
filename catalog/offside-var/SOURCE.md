@@ -23,5 +23,7 @@
 ## Import
 
 ```sh
-fl-modman import FL27_Pes21_Offside_VAR_1.0-rc.zip --root . --type loose --manifest catalog/offside-var-1-0-rc/mod.toml
+fl-modman import FL27_Pes21_Offside_VAR_1.0-rc.zip --root . --type loose --manifest catalog/offside-var/mod.toml
 ```
+
+Once [releases.toml](releases.toml) has the archive's SHA-256, `fl-modman import FL27_Pes21_Offside_VAR_1.0-rc.zip` needs no flags.

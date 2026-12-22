@@ -22,5 +22,7 @@
 ## Import
 
 ```sh
-fl-modman import Cloth_FX_1.1-rc.zip --root . --type loose --manifest catalog/cloth-fx-1-1-rc/mod.toml
+fl-modman import Cloth_FX_1.1-rc.zip --root . --type loose --manifest catalog/cloth-fx/mod.toml
 ```
+
+Once [releases.toml](releases.toml) has the archive's SHA-256, `fl-modman import Cloth_FX_1.1-rc.zip` needs no flags.
