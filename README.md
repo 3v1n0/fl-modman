@@ -59,7 +59,8 @@ Pick a zip, 7z or rar, or a folder you already extracted. fl-modman finds the mo
 its type and adds it at the bottom of the list. After Keep you stay in the same folder for the next
 one, and the picker opens there on the next start. Mods with odd layouts take a small
 [`mod.toml`](docs/mod-toml.md); [`catalog/`](catalog) has ready-made ones for some public mods
-(links only, no mod files).
+(links only, no mod files). The CLI recognises the archives the catalog lists by their SHA-256 and
+then needs no `mod.toml` from you ([CLI](#cli)).
 
 Some mods ask you to remove a stock game file ("remove dt18_all.cpk in Data Folder"). Don't move
 it by hand: a line `hide = ["@data/dt18_all.cpk"]` in the mod's `mod.toml` takes it out of the game
@@ -156,6 +157,8 @@ fl-modman init ~/Games/FL27               # workspace in ~/Games/fl-modman + bas
 export FL_MODMAN=~/Games/fl-modman        # or pass -w <workspace> to each command
 
 fl-modman import ~/Downloads/some-mod.zip # added at the bottom of the list (it wins)
+fl-modman import ~/Downloads/mod-v2.zip --update mod-v1   # new version: takes mod-v1's place, mod-v1 is switched off
+fl-modman list                            # position, on/off, id, version
 fl-modman apply                           # show the plan only
 fl-modman apply --yes                     # write it as a new generation
 
@@ -169,6 +172,13 @@ Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]` (or the team
 `map_teams.txt`, e.g. `--team Inter`). Without a slot, fl-modman takes the
 one the stadium's own `bg/stNNN` folders use, then the team's current stadium.
 All commands: `fl-modman --help` and [docs/engine.md](docs/engine.md).
+
+An archive that the built-in [catalog](catalog/README.md#releases) knows (by SHA-256) is imported
+with the right manifest, root and type on its own: `recognised: Match Focus 2.1.17 (catalog)`.
+`--manifest`, `--root` or `--type` turn that off. If an older version of the same mod is on, the
+import stops and prints the `--update` command to run; the old version stays in the workspace,
+switched off, so `rollback` to a generation that used it still works. `remove --disabled` deletes
+it, and after that those generations can no longer be rolled back to.
 
 Mods you installed by hand before `init` stay in place, but fl-modman does not manage them.
 Re-import them to manage them.
@@ -271,8 +281,11 @@ This section is for an LLM or coding agent that has to add something to fl-modma
 
 A password-protected archive is refused: the user extracts it and imports the folder. Never ask for the password.
 
-**Add a mod to the catalog.** One folder `catalog/<id>/` with a `mod.toml` and a `SOURCE.md` (author, link, archive
-name, the import command when it needs `--root` or `--type`), plus one row in [catalog/README.md](catalog/README.md).
+**Add a mod to the catalog.** One folder `catalog/<id>/` (the mod, without its version) with a `mod.toml` and a
+`SOURCE.md` (author, link, archive name, the import command when it needs `--root` or `--type`), plus one row in
+[catalog/README.md](catalog/README.md). With the archive at hand, add a `releases.toml`
+([Releases](catalog/README.md#releases)): its SHA-256 makes `fl-modman import <archive>` work with no flags, and a new
+version of the mod is one more `[[release]]`, with its own manifest file only when its layout changed.
 Links and manifests only, never mod files. Mark it `verified` only after it was imported and applied on FL27; a mod
 fl-modman cannot install goes in [catalog/EXCLUDED.md](catalog/EXCLUDED.md) with the reason.
 

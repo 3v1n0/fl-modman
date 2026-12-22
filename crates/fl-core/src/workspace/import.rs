@@ -1,6 +1,7 @@
 //! Import (grilling Q4): archive or folder → staging → mod root (single wrapper folders are
 //! descended, readme/images ignored, FL layout matched case-insensitively) → a kind (`kinds`) →
 //! `mods/<id>/` with its `mod.toml`, generated or given, enabled at the bottom of the list.
+//! Archives the catalog knows, and `update`: docs/engine.md, "Mod versions".
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -9,9 +10,10 @@ use std::path::{Path, PathBuf};
 use super::Workspace;
 use super::index::write_index;
 use crate::HOST;
-use crate::adapters::fs::walk_files;
+use crate::adapters::fs::{sha256_file, walk_files};
 use crate::base::Snapshot;
 use crate::build::{Conflict, build};
+use crate::catalog::{Catalog, Release};
 use crate::error::{Error, Result, input, io};
 use crate::kinds::{self, JUNK, Kind, Listing, Root};
 use crate::manifest::{FILE_NAME, INDEX, Manifest, Package, fold_case};
@@ -30,6 +32,10 @@ pub struct Options<'a> {
     pub roots: &'a [&'a str],
     /// `--manifest`: a `mod.toml` (from `catalog/`) to use instead of a generated one.
     pub manifest: Option<&'a Path>,
+    /// Recognises an archive by SHA-256; unused for a folder or with kind, roots or manifest.
+    pub catalog: Option<&'a Catalog>,
+    /// `--update <id>`: take that mod's place and on/off state; that mod is disabled.
+    pub update: Option<&'a str>,
 }
 
 pub struct Imported {
@@ -48,6 +54,8 @@ pub struct Imported {
     pub map_teams: Vec<String>,
     /// Conflicts with the enabled mods; the new mod is the lowest, so it wins.
     pub conflicts: Vec<Conflict>,
+    /// The catalog release the archive was recognised as.
+    pub release: Option<Release>,
 }
 
 /// The entries of `dir` that matter for detection.
@@ -243,6 +251,41 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join("-");
+    let explicit = opt.kind.is_some() || !opt.roots.is_empty() || opt.manifest.is_some();
+    let known = match opt.catalog {
+        Some(c) if !explicit && src.is_file() => c.recognise(&sha256_file(src)?),
+        _ => None,
+    };
+    crate::lap("recognise");
+    if let Some(old) = opt.update {
+        ws.position(old)?;
+    } else if let Some((r, (old, version))) = known.and_then(|r| Some((r, ws.installed(r)?))) {
+        let (name, new, src) = (&r.name, &r.version, src.display());
+        return Err(input(format!(
+            "{name} {version} is already in the list as {old}: to put {new} in its place run \
+             `fl-modman import \"{src}\" --update {old}` (or disable {old} first to keep both \
+             in the list)"
+        )));
+    }
+    // An update often has the old archive's file name: it takes the next free id.
+    let taken = |id: &str| ws.dir.join("mods").join(id).exists() || ws.position(id).is_ok();
+    let id = match opt.update {
+        Some(_) if !id.is_empty() && taken(&id) => {
+            let free = |n| Some(format!("{id}-{n}")).filter(|c| !taken(c));
+            (2..).find_map(free).expect("a free id")
+        }
+        _ => id,
+    };
+    let roots: Vec<&str> = match known {
+        Some(r) => r.roots.iter().map(String::as_str).collect(),
+        None => opt.roots.to_vec(),
+    };
+    let kind = opt.kind.or(known.and_then(|r| r.kind));
+    let opt = Options {
+        kind,
+        roots: &roots,
+        ..opt
+    };
     let (staging, dest) = (ws.dir.join("staging"), ws.dir.join("mods").join(&id));
     if id.is_empty() || dest.exists() || ws.state.mods.contains(&id) {
         return Err(input(format!("mod {id:?} already exists or has no name")));
@@ -309,13 +352,17 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         }),
     };
     let (kind, base) = (found[0], &base);
-    let toml = match (opt.manifest, team) {
+    let given = match (opt.manifest, known) {
+        (Some(m), _) => Some(fs::read_to_string(m).map_err(io(m))?),
+        (None, r) => r.map(|r| r.manifest.clone()),
+    };
+    let toml = match (given, team) {
         (Some(_), Some(_)) => {
             return Err(input(
-                "--team does nothing with --manifest (its rows are used)",
+                "--team does nothing with --manifest or a catalog manifest (its rows are used)",
             ));
         }
-        (Some(m), None) => fs::read_to_string(m).map_err(io(m))?,
+        (Some(text), None) => text,
         (None, _) => {
             let m = manifest?;
             if team.is_some() && m.map_teams.is_empty() {
@@ -334,16 +381,24 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     fs::write(out.join(FILE_NAME), toml).map_err(io(&out))?;
     write_index(&out)?;
     let mut pkgs = ws.packages()?;
-    let pkg = Package::load(&out, &ws.t).map_err(|e| match opt.manifest {
-        // A given manifest's `from` paths follow the staged layout: name it.
-        Some(_) => input(format!("{e}; the package holds: {}", top_entries(&out))),
-        None => e,
+    let pkg = Package::load(&out, &ws.t).map_err(|e| {
+        match opt.manifest.is_some() || known.is_some() {
+            // A given manifest's `from` paths follow the staged layout: name it.
+            true => input(format!("{e}; the package holds: {}", top_entries(&out))),
+            false => e,
+        }
     })?;
     pkgs.insert(id.clone(), pkg);
     if ws.t.case_insensitive {
         fold_case(&mut pkgs, &base.files);
     }
-    let list: Vec<String> = ws.enabled().into_iter().chain([id.clone()]).collect();
+    let on = ws.enabled().into_iter();
+    let list: Vec<String> = match opt.update {
+        Some(old) if !ws.state.disabled.contains(old) => {
+            on.map(|m| if m == old { id.clone() } else { m }).collect()
+        }
+        _ => on.chain([id.clone()]).collect(),
+    };
     let desired = build(&ws.t, base, &pkgs, &list)?;
     ws.refuse_unkept_hides(base, &pkgs, &desired.mods)?;
     let conflicts = desired.conflicts.into_iter();
@@ -352,7 +407,16 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         .collect();
     fs::rename(&out, &dest).map_err(io(&dest))?;
     let _ = fs::remove_dir_all(&staging);
-    ws.state.mods.push(id.clone());
+    match opt.update {
+        Some(old) => {
+            ws.state.mods.insert(ws.position(old)?, id.clone());
+            // `insert` is false when the old mod was already disabled: the new one is too.
+            if !ws.state.disabled.insert(old.into()) {
+                ws.state.disabled.insert(id.clone());
+            }
+        }
+        None => ws.state.mods.push(id.clone()),
+    }
     ws.save()?;
     let root: Vec<String> = dirs.iter().map(|d| rel(&top, d)).collect();
     let (files, root) = (pkgs[&id].puts.keys().cloned().collect(), root.join(" + "));
@@ -371,7 +435,25 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         absent,
         map_teams,
         conflicts,
+        release: known.cloned(),
     })
+}
+
+impl Workspace {
+    /// The lowest enabled mod whose `mod.toml` has the name of `r`'s catalog mod, and its version.
+    fn installed(&self, r: &Release) -> Option<(String, String)> {
+        let version = |id: &String| {
+            let m = self
+                .manifest(id)
+                .ok()
+                .filter(|m| m.name.as_ref() == Some(&r.name))?;
+            Some((
+                id.clone(),
+                m.version.unwrap_or_else(|| "(no version)".into()),
+            ))
+        };
+        self.enabled().iter().rev().find_map(version)
+    }
 }
 
 /// The top folders and files of a staged package (without its `mod.toml`), for an error.

@@ -17,3 +17,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# Only to build synthetic archives in tests/cli.rs.
+zip.workspace = true

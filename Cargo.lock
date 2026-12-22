@@ -897,6 +897,7 @@ dependencies = [
  "clap",
  "fl-core",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

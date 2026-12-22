@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use fl_core::catalog::Catalog;
 use fl_core::detect::OVERRIDES;
 use fl_core::error::input;
 use fl_core::import::{Options, import};
@@ -45,7 +46,8 @@ enum Cmd {
         #[arg(long)]
         prefix: Option<PathBuf>,
     },
-    /// Import a mod archive (zip, 7z, rar) or folder, enabled at the bottom (it wins).
+    /// Import a mod archive (zip, 7z, rar) or folder, enabled at the bottom (it wins). An archive
+    /// the built-in catalog knows by its SHA-256 needs no --manifest, --root or --type.
     Import {
         src: PathBuf,
         #[arg(long = "type")]
@@ -61,8 +63,12 @@ enum Cmd {
         /// Use this mod.toml (e.g. catalog/<id>/mod.toml) instead of generating one.
         #[arg(long)]
         manifest: Option<PathBuf>,
+        /// Import as the new version of mod <ID>: it takes that mod's place in the list and its
+        /// on/off state, and <ID> is switched off (kept, so older generations still roll back).
+        #[arg(long, value_name = "ID")]
+        update: Option<String>,
     },
-    /// Show the mod list (the lower mod wins).
+    /// Show the mod list with each mod's version (the lower mod wins).
     List,
     Enable {
         id: String,
@@ -169,18 +175,38 @@ fn run(cli: Cli) -> Result<()> {
             team,
             root,
             manifest,
+            update,
         } => {
             let roots: Vec<&str> = root.iter().map(String::as_str).collect();
             let (team, manifest) = (team.as_deref(), manifest.as_deref());
+            // FL_MODMAN_CATALOG: a catalog folder to use instead of the built-in one.
+            let catalog = match std::env::var_os("FL_MODMAN_CATALOG") {
+                Some(dir) => Catalog::load(Path::new(&dir))?,
+                None => Catalog::builtin(),
+            };
             let opt = Options {
                 kind,
                 team,
                 roots: &roots,
                 manifest,
+                catalog: Some(&catalog),
+                update: update.as_deref(),
             };
             let m = import(&mut ws, &src, opt)?;
+            if let Some(r) = &m.release {
+                println!("recognised: {} {} (catalog)", r.name, r.version);
+            }
             let (id, kind, root, n) = (&m.id, m.kind, &m.root, m.files.len());
-            println!("imported {id} ({kind:?}, root {root}): {n} file(s), enabled last");
+            let on = if ws.state.disabled.contains(id) {
+                "disabled"
+            } else {
+                "enabled"
+            };
+            let place = match &update {
+                Some(old) => format!("{on} in place of {old} (now disabled)"),
+                None => "enabled last".into(),
+            };
+            println!("imported {id} ({kind:?}, root {root}): {n} file(s), {place}");
             m.files.iter().take(10).for_each(|f| println!("  + {f}"));
             m.hidden.iter().for_each(|f| println!("  - hide {f}"));
             m.absent
@@ -200,7 +226,11 @@ fn run(cli: Cli) -> Result<()> {
                 } else {
                     "x"
                 };
-                println!("{i:3}  [{on}] {m}");
+                let version = ws.manifest(m).ok().and_then(|m| m.version);
+                println!(
+                    "{i:3}  [{on}] {m}{}",
+                    version.map_or(String::new(), |v| format!("  {v}"))
+                );
             }
         }
         Cmd::Enable { id } => {

@@ -26,13 +26,20 @@ fn copy_dir(src: &Path, dst: &Path) {
 
 /// Runs the binary with `HOME` set to `home`; returns (success, stdout + stderr).
 fn fl(home: &Path, args: &[&str]) -> (bool, String) {
-    let o = Command::new(env!("CARGO_BIN_EXE_fl-modman"))
-        .env("HOME", home)
+    fl_with(home, None, args)
+}
+
+/// [`fl`] with `FL_MODMAN_CATALOG` set to `catalog`, or the built-in catalog.
+fn fl_with(home: &Path, catalog: Option<&Path>, args: &[&str]) -> (bool, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fl-modman"));
+    cmd.env("HOME", home)
         .env("USERPROFILE", home) // home_dir() on Windows
         .env_remove("FL_MODMAN")
-        .args(args)
-        .output()
-        .unwrap();
+        .env_remove("FL_MODMAN_CATALOG");
+    if let Some(dir) = catalog {
+        cmd.env("FL_MODMAN_CATALOG", dir);
+    }
+    let o = cmd.args(args).output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
     (o.status.success(), out)
 }
@@ -372,4 +379,104 @@ fn a_stock_file_deleted_by_hand_before_its_hide_is_drift_and_disable_still_works
     assert!(ok, "{out}");
     assert!(!game.join("Data/dt18_all.cpk").exists());
     assert!(!game.join("Data/dt13_all.cpk").exists());
+}
+
+/// A zip of one synthetic mod version and its `[[release]]` entry.
+fn focus_zip(dir: &Path, n: u8, extra: &[&str]) -> (PathBuf, String) {
+    use std::io::Write;
+    let path = dir.join(format!("Focus_v{n}.zip"));
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    for name in [&["modules/Focus.lua", "modules/Focus.ini"][..], extra].concat() {
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file(format!("Focus_v{n}/SiderAddons/{name}"), opts)
+            .unwrap();
+        zip.write_all(format!("{name} {n}").as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let sha = fl_core::sha256_file(&path).unwrap();
+    let entry = format!(
+        "[[release]]\nversion = \"{n}.0\"\narchive = \"Focus_v{n}.zip\"\nsha256 = \"{sha}\"\n\
+         root = [\"Focus_v{n}/SiderAddons\"]\ntype = \"loose\"\nmanifest = \"mod-{n}.toml\"\n\n"
+    );
+    (path, entry)
+}
+
+#[test]
+fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() {
+    let root = fresh("cli-versions");
+    let game = root.join("Games/FL27");
+    copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fl27-game"),
+        &game,
+    );
+    let (v1, one) = focus_zip(&root, 1, &[]);
+    let (v2, two) = focus_zip(&root, 2, &["content/focus/focus.dll"]);
+    let catalog = root.join("catalog");
+    let lua = "name = \"Focus\"\nlua_module = [\"Focus.lua\"]\n\n\
+               [[put]]\nfrom = \"game/modules/\"\nto = \"@modules/\"\n";
+    let dll = "\n[[put]]\nfrom = \"game/content/focus/\"\nto = \"@sider/content/focus/\"\n";
+    fs::create_dir_all(catalog.join("focus")).unwrap();
+    fs::write(catalog.join("focus/releases.toml"), one + &two).unwrap();
+    fs::write(catalog.join("focus/mod-1.toml"), lua).unwrap();
+    fs::write(catalog.join("focus/mod-2.toml"), format!("{lua}{dll}")).unwrap();
+    let ws_dir = root.join("Games/fl-modman");
+    let (ws, v1, v2) = (
+        ws_dir.to_str().unwrap(),
+        v1.to_str().unwrap(),
+        v2.to_str().unwrap(),
+    );
+    assert!(fl(&root, &["init", game.to_str().unwrap()]).0);
+    let known = |args: &[&str]| fl_with(&root, Some(&catalog), &[&["-w", ws][..], args].concat());
+
+    let (ok, out) = known(&["import", v1]);
+    assert!(
+        ok && out.starts_with("recognised: Focus 1.0 (catalog)\n")
+            && out.contains(
+                "imported focus-v1 (Loose, root Focus_v1/SiderAddons): 2 file(s), enabled last"
+            ),
+        "{out}"
+    );
+    assert!(known(&["apply", "--yes"]).0);
+    // The next version while the old one is on: refused, naming the command to run.
+    let (ok, out) = known(&["import", v2]);
+    let cmd = format!("`fl-modman import \"{v2}\" --update focus-v1`");
+    assert!(
+        !ok && out.contains("Focus 1.0 is already in the list as focus-v1") && out.contains(&cmd),
+        "{out}"
+    );
+    let (ok, out) = known(&["import", v2, "--update", "focus-v1"]);
+    assert!(
+        ok && out.starts_with("recognised: Focus 2.0 (catalog)\n")
+            && out.contains("3 file(s), enabled in place of focus-v1 (now disabled)")
+            && out.contains("+ SiderAddons/content/focus/focus.dll"),
+        "{out}"
+    );
+    assert_eq!(
+        known(&["list"]).1,
+        "  0  [x] focus-v2  2.0\n  1  [ ] focus-v1  1.0\n"
+    );
+    assert!(known(&["apply", "--yes"]).0);
+    let placed = game.join("SiderAddons/content/focus/focus.dll");
+    assert!(placed.is_file());
+    let (ok, out) = known(&["rollback", "1", "--yes"]);
+    assert!(ok && !placed.exists(), "{out}");
+    assert_eq!(
+        fs::read_to_string(game.join("SiderAddons/modules/Focus.lua")).unwrap(),
+        "modules/Focus.lua 1"
+    );
+    assert_eq!(
+        known(&["list"]).1,
+        "  0  [x] focus-v1  1.0\n  1  [ ] focus-v2  2.0\n"
+    );
+
+    // The built-in catalog does not know this archive: imported by detection, as before.
+    let other = root.join("Other.zip");
+    fs::copy(v2, &other).unwrap();
+    let (ok, out) = fl(&root, &["-w", ws, "import", other.to_str().unwrap()]);
+    assert!(
+        !ok && out.contains("cannot tell the mod root") && !out.contains("recognised"),
+        "{out}"
+    );
+    let (ok, out) = fl(&root, &["import", "--help"]);
+    assert!(ok && out.contains("--update <ID>"), "{out}");
 }

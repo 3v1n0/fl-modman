@@ -10,7 +10,7 @@ use super::Workspace;
 use crate::adapters::fs::{b3_file, read_json, read_toml, walk_files, write_atomic};
 use crate::base::{FileHash, TreeManifest};
 use crate::error::{Error, Result, io};
-use crate::manifest::{FILE_NAME, INDEX, Package};
+use crate::manifest::{FILE_NAME, INDEX, Manifest, Package};
 use crate::paths;
 use crate::target::Target;
 
@@ -94,6 +94,11 @@ pub fn write_index(dir: &Path) -> Result<TreeManifest> {
 }
 
 impl Workspace {
+    /// The `mod.toml` of an installed mod; its payload index is not read.
+    pub fn manifest(&self, id: &str) -> Result<Manifest> {
+        read_toml(&self.dir.join("mods").join(id).join(FILE_NAME))
+    }
+
     /// Loads every mod from its `index.json`; a mod imported before indexes existed gets one
     /// built (and saved) once.
     pub fn packages(&self) -> Result<BTreeMap<String, Package>> {
