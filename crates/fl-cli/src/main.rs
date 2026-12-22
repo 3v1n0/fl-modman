@@ -150,27 +150,31 @@ fn main() -> ExitCode {
     }
 }
 
-/// `arg` for a shell command line: single-quoted unless it is only letters, digits, `-` and `_`.
-fn quote(arg: &str) -> String {
+/// `arg` for a shell command line; `None` on Windows when no quoting is safe in both its shells.
+fn quote(arg: &str, windows: bool) -> Option<String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if !arg.is_empty() && arg.chars().all(plain) {
-        return arg.into();
+        return Some(arg.into());
     }
-    // shortcut: PowerShell's escape on Windows; cmd.exe would need double quotes.
-    let quote = if cfg!(windows) { "''" } else { r"'\''" };
+    if windows {
+        // Double quotes are literal in cmd and PowerShell only around these characters.
+        let safe = |c: char| c.is_alphanumeric() || " \\/:._-=".contains(c);
+        let ok = arg.chars().all(safe) && !arg.ends_with('\\');
+        return ok.then(|| format!("\"{arg}\""));
+    }
     let shown = |c: char| if c.is_control() { '?' } else { c };
     let arg: String = arg.chars().map(shown).collect();
-    format!("'{}'", arg.replace('\'', quote))
+    Some(format!("'{}'", arg.replace('\'', r"'\''")))
 }
 
 /// The command line of this run, before `import` or whole, with `more` after it.
 fn command(whole: bool, more: &[&str]) -> String {
     let args = std::env::args_os().skip(1);
     let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
-    command_from(&args, whole, more)
+    command_from(&args, whole, more, cfg!(windows))
 }
 
-fn command_from(args: &[String], whole: bool, more: &[&str]) -> String {
+fn command_from(args: &[String], whole: bool, more: &[&str], windows: bool) -> String {
     // The word `import` after -w is the workspace's name, not the command.
     let value = |i: usize| i > 0 && matches!(args[i - 1].as_str(), "-w" | "--workspace");
     let import = (0..args.len()).find(|&i| args[i] == "import" && !value(i));
@@ -198,8 +202,13 @@ fn command_from(args: &[String], whole: bool, more: &[&str]) -> String {
     let words = words
         .chain(more.iter().copied())
         .chain(rest.iter().map(String::as_str));
-    let words: Vec<String> = words.map(quote).collect();
-    format!("  fl-modman {}", words.join(" "))
+    let words: Option<Vec<String>> = words.map(|w| quote(w, windows)).collect();
+    match (words, whole) {
+        (Some(words), _) => format!("  fl-modman {}", words.join(" ")),
+        // A name no Windows shell takes safely is not printed: the player types the command.
+        (None, true) => format!("  the same command again, with {} added", more.join(" ")),
+        (None, false) => format!("  fl-modman {} (with the same -w as now)", more.join(" ")),
+    }
 }
 
 /// An import that stopped for the player to decide: what they have, and the command to run.
@@ -705,14 +714,46 @@ mod command_tests {
     fn an_option_goes_before_a_double_dash_and_a_workspace_named_import_is_kept() {
         let a = args(&["import", "--", "-dash v2.zip"]);
         assert_eq!(
-            command_from(&a, true, &["--update", "focus-v1"]),
+            command_from(&a, true, &["--update", "focus-v1"], false),
             "  fl-modman import --update focus-v1 -- '-dash v2.zip'"
         );
         for w in ["-w", "--workspace"] {
             let a = args(&[w, "import", "import", "x.zip"]);
             let want = format!("  fl-modman {w} import enable focus-v1");
-            assert_eq!(command_from(&a, false, &["enable", "focus-v1"]), want);
+            assert_eq!(
+                command_from(&a, false, &["enable", "focus-v1"], false),
+                want
+            );
         }
+    }
+
+    #[test]
+    fn on_windows_a_name_is_double_quoted_or_left_out_of_the_command() {
+        let update =
+            |file: &str| command_from(&args(&["import", file]), true, &["--update", "x"], true);
+        assert_eq!(
+            update("My Mod v2.zip"),
+            "  fl-modman import \"My Mod v2.zip\" --update x"
+        );
+        for file in [
+            "Cool\u{2019};calc;\u{2019}.zip",
+            "Cool&calc&.zip",
+            "a'b.zip",
+            "$(calc).zip",
+            "%PATH%.zip",
+        ] {
+            assert_eq!(
+                update(file),
+                "  the same command again, with --update x added"
+            );
+        }
+        let off = command_from(
+            &args(&["-w", "a&b", "import", "x.zip"]),
+            false,
+            &["disable", "x"],
+            true,
+        );
+        assert_eq!(off, "  fl-modman disable x (with the same -w as now)");
     }
 
     #[test]
@@ -727,7 +768,10 @@ mod command_tests {
             (&["--workspace=a", "import", "-wb", "x.zip"], "-wb"),
         ] {
             let want = format!("  fl-modman {kept} disable x").replace("  disable", " disable");
-            assert_eq!(command_from(&args(given), false, &["disable", "x"]), want);
+            assert_eq!(
+                command_from(&args(given), false, &["disable", "x"], false),
+                want
+            );
         }
     }
 }

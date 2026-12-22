@@ -1,6 +1,7 @@
 //! Plan: the ordered operations that turn a current tree into the desired one, with the mod
 //! responsible for each, printable as text or serializable as JSON.
 
+use crate::workspace::import::printable;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -215,8 +216,8 @@ impl Plan {
                 Replaces::Other => ("~", "   replaces current"),
             };
             let what = match n {
-                1 => first.to_string(),
-                _ => format!("{n} files (e.g. {first})"),
+                1 => printable(first),
+                _ => format!("{n} files (e.g. {})", printable(first)),
             };
             let _ = writeln!(
                 s,
@@ -225,7 +226,7 @@ impl Plan {
             );
         }
         for c in &self.conflicts {
-            let _ = writeln!(s, "  ! {c} (e.g. {})", c.items[0]);
+            let _ = writeln!(s, "  ! {c} (e.g. {})", printable(&c.items[0].to_string()));
         }
         for w in &self.warnings {
             let mark = if hide(w).is_some() { "-" } else { "?" };
