@@ -159,10 +159,26 @@ fn quote(arg: &str) -> String {
 /// The command line of this run, before `import` or whole, with `more` after it.
 fn command(whole: bool, more: &[&str]) -> String {
     let args = std::env::args_os().skip(1);
-    let args = args.map(|a| a.to_string_lossy().into_owned());
-    let args: Vec<String> = args.take_while(|a| whole || a != "import").collect();
-    let args = args.iter().map(String::as_str).chain(more.iter().copied());
-    let words: Vec<String> = args.map(quote).collect();
+    let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+    command_from(&args, whole, more)
+}
+
+fn command_from(args: &[String], whole: bool, more: &[&str]) -> String {
+    // The word `import` after -w is the workspace's name, not the command.
+    let value = |i: usize| i > 0 && matches!(args[i - 1].as_str(), "-w" | "--workspace");
+    let import = (0..args.len()).find(|&i| args[i] == "import" && !value(i));
+    let dashes = args.iter().position(|a| a == "--");
+    // Options stop at `--`: what is added goes before it.
+    let cut = match whole {
+        true => dashes.unwrap_or(args.len()),
+        false => import.unwrap_or(args.len()),
+    };
+    let rest = if whole { &args[cut..] } else { &[] };
+    let words = args[..cut].iter().map(String::as_str);
+    let words = words
+        .chain(more.iter().copied())
+        .chain(rest.iter().map(String::as_str));
+    let words: Vec<String> = words.map(quote).collect();
     format!("  fl-modman {}", words.join(" "))
 }
 
@@ -272,7 +288,8 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 "enabled"
             };
-            let version = |id: &str| ws.manifest(id).ok().and_then(|m| m.version);
+            let plain = |v: String| v.chars().filter(|c| !c.is_control()).collect::<String>();
+            let version = |id: &str| ws.manifest(id).ok().and_then(|m| m.version).map(plain);
             let place = match &update {
                 Some(old) => match (version(old), version(id)) {
                     (Some(a), Some(b)) => {
@@ -595,4 +612,27 @@ fn doctor(home: &Path) -> Result<()> {
          winmm=n,b loads Sider. fl-modman never edits Steam files: paste the line yourself."
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::command_from;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_option_goes_before_a_double_dash_and_a_workspace_named_import_is_kept() {
+        let a = args(&["import", "--", "-dash v2.zip"]);
+        assert_eq!(
+            command_from(&a, true, &["--update", "focus-v1"]),
+            "  fl-modman import --update focus-v1 -- '-dash v2.zip'"
+        );
+        for w in ["-w", "--workspace"] {
+            let a = args(&[w, "import", "import", "x.zip"]);
+            let want = format!("  fl-modman {w} import enable focus-v1");
+            assert_eq!(command_from(&a, false, &["enable", "focus-v1"]), want);
+        }
+    }
 }

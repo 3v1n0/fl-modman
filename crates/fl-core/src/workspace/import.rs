@@ -280,9 +280,10 @@ fn recognise(src: &Path, opt: &Options, catalog: &Lazy) -> Result<Option<Release
     }
 }
 
-/// The version of a mod as a message shows it.
+/// The version of a mod as a message shows it: free text of a `mod.toml`, so no control characters.
 fn shown(version: Option<&String>) -> String {
-    version.map_or("(version not recorded)".into(), String::clone)
+    let plain = |v: &String| v.chars().filter(|c| !c.is_control()).collect();
+    version.map_or("(version not recorded)".into(), plain)
 }
 
 impl Workspace {
@@ -607,4 +608,13 @@ fn top_entries(out: &Path) -> String {
         .collect();
     names.sort();
     names.join(", ")
+}
+
+#[cfg(test)]
+mod shown_tests {
+    #[test]
+    fn a_version_reaches_a_message_without_control_characters() {
+        let v = "1.0\u{1b}[31mRED\u{7}".to_string();
+        assert_eq!(super::shown(Some(&v)), "1.0[31mRED");
+    }
 }
