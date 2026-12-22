@@ -38,7 +38,132 @@ fl-modman accept-drift | restore
 fl-modman check [--full]                 # mod payloads and placed files by hash, the rest of the game by size + mtime
 fl-modman settings get | settings set key=value ...
 fl-modman doctor                         # Proton launch options (never edits Steam files)
+fl-modman update [--yes]                 # this version and the latest release; --yes installs a newer one
+fl-modman update --tag vX.Y.Z [--yes]    # that release, also an older one or a pre-release (rehearsal, going back)
 ```
+
+**Update.** `releases/latest` of the GitHub API (`releases/tags/vX.Y.Z` for `update --tag`), through the system
+`curl`: on Windows `%SystemRoot%\System32\curl.exe` when it exists, else `curl.exe` (Windows looks for a bare name
+beside the exe first, where anyone may have put one). curl gets `-q -g -fsSL --max-redirs 5`: the user's `.curlrc`
+is ignored, the URL is taken literally (no `[]{}` ranges), https only, also after redirects (five at most); connect
+15 s, fails under 1 KiB/s for 30 s, plus an overall limit of 5 s for the GUI check at start, 30 s for "Check now"
+and the CLI check, 60 s for the `.sha256`, 1800 s for the package. curl runs as a child looked at every 100 ms and
+is killed when the download is cancelled; it writes to its standard output and never gets a file path, so a path
+it cannot spell or a link planted at it cannot matter. Only URLs under
+`https://api.github.com/repos/NoRoboto/fl-modman/` and `https://github.com/NoRoboto/fl-modman/releases/download/`
+are fetched, plus the page `https://github.com/NoRoboto/fl-modman/releases/latest` when the API does not answer
+(it allows 60 requests an hour per address): curl asks for its headers only (`-I --suppress-connect-headers`, no
+redirect followed), must exit 0, and the `location` of the last header block must be
+`…/releases/tag/vX.Y.Z`, so a proxy's own headers cannot name a version. The release is then offered for install
+only when this platform's `.sha256` is there; otherwise the player is sent to the page. A download URL is built here as `<downloads>/<tag>/<asset name>` from the tag (it must be
+`vX.Y.Z`) and the name this build expects; the release only has to list that name. GitHub's
+`browser_download_url` is never given to curl: curl resolves `%2e%2e` like `..`, so such a URL could leave the
+release folder.
+
+`release::offer` decides for the GUI and the CLI alike, with three outcomes. *Up to date*: the tag is not
+`vX.Y.Z`, or it is a draft or a pre-release, or it is not strictly newer than the running version (never a
+downgrade). *Install*: newer, and the release lists this system's package and its `.sha256`. *By hand*: newer, but
+there is no package for this system or it is not listed under the expected name; the GUI shows
+`fl-modman X is available: <releases page>` on the banner and on the Updates card, the CLI prints it and exits 0.
+`update --tag vX.Y.Z` (CLI only) takes that release whatever its age or state: it skips those tests and only
+needs the package and its `.sha256`.
+
+What the player reads never holds curl's or a parser's own words (they go to stderr), and says that nothing was
+changed: by curl's exit code, 22 "GitHub refused the request (too many from this network?). Try again in an
+hour.", 28 "The connection is too slow.", 23 "fl-modman couldn't save the download (is the disk full?). Free some
+space and try again." (the same when fl-modman's own write of an unpacked exe finds the disk full), anything else
+"Couldn't get the update from GitHub. … Check the connection and try again later."; no curl at all: "Download the
+new version from <releases page> (this copy needs curl to update itself)."
+
+`--yes` (or **Update now**) downloads the package to a new file `<name>.<pid>.flmm-update` next to the install
+(`create_new`, never an existing file or link), has it written to the disk (`sync_all`: after a power cut a
+renamed file must not be empty), deletes it when its SHA-256 differs (both hashes go to stderr), then swaps. A
+cancel counts until the swap starts; the swap always runs to its end. The AppImage is made executable and renamed
+over the old one, so it keeps its file name. On Windows:
+
+1. Refused before any change while a `<exe>.flmm-new` younger than 5 minutes exists (another fl-modman may be
+   swapping) or a `<exe>.flmm-old` of an earlier update cannot be deleted ("Another fl-modman is still running the
+   old version. Close it and try again."). Deleting those first also means a `.flmm-old` beside a `.flmm-new` is
+   always the same swap's.
+2. `fl-modman.exe` and `fl-modman-gui.exe` are extracted to `<exe>.flmm-new`, then `sync_all`. A stale leftover
+   is removed first and each file is made with `create_new`, strictly: one that exists by then is another
+   fl-modman's (two updates that passed step 1 together), so this update stops and removes only the files it
+   made itself.
+3. Each old exe is renamed to `<exe>.flmm-old` (a running exe can be renamed, not overwritten) and the new one
+   moved in. On a failure each old exe is renamed back over the new one in one step, so an exe is never missing in
+   between; an old one somebody removed meanwhile cannot come back, and the new one stays.
+
+The names end in `.flmm-old`, `.flmm-new` and `.flmm-update` so nothing of the player's is touched (a
+`fl-modman.exe.old` backup stays). At each start of either program, and when **Restart now** could not start the
+new GUI, the folder is tidied, safely beside another fl-modman that is updating:
+
+- a `<exe>.flmm-new` younger than 5 minutes: a swap may be running, nothing is touched;
+- else any `<exe>.flmm-new`: a swap stopped half-way (a crash, a power cut). Every `<exe>.flmm-old` is renamed back
+  over its exe, so the CLI and the GUI are never of different versions, then the `.flmm-new` files are deleted;
+  they are kept when an exe could not go back (it is the one running), so the next start tries again;
+- else an exe that is missing gets its `<exe>.flmm-old` back, and an exe that is there has it deleted (Windows
+  frees a running exe only once it exits);
+- downloads (`fl-modman-*.flmm-update`) are deleted once older than 35 minutes: the package's time limit plus 5
+  minutes, not 5 minutes, because Windows may date a file only when its writer closes it, so a slow download
+  still running can look as old as its start.
+
+A copy that cannot update itself says why (`Install::current`), in the GUI when **Update now** is pressed and in
+the CLI also without `--yes`: a build from source (on Linux anything but the AppImage: `$APPIMAGE` counts only
+when the running exe is inside `$APPDIR`, both set by the AppImage runtime and both absolute paths, an empty
+`$APPDIR` holding every path; on Windows an exe in `target\release` or `target\debug`), a Windows exe that was
+renamed, a Windows exe under the temporary folder ("opened straight from the zip?"; only when `TMP` or `TEMP` is
+set: without them Windows names the user's profile as the temporary folder), and an AppImage whose file was moved
+or renamed while it runs.
+
+The GUI checks at start on a background thread (a failure is only printed to stderr and shown in Game settings >
+Updates) and keeps two choices in `$XDG_CONFIG_HOME/fl-modman/` (`%APPDATA%\fl-modman\` on Windows):
+`update-check` ("Check for new versions at start": `off` turns it off) and `update-declined` (the version answered
+with **Later**). It asks "A new version is available" once per version, only when the player is in the middle of
+nothing (no job, question, interrupted apply, drift screen, move mode, digit picker, folder browser or Add mod
+screen; the list of games does take it, since a workspace this copy cannot open may be what needs the update),
+takes no input for 0.7 s after a question came up by itself (this one, and the restart question after the job)
+and starts on **Later**; the card offers the version however it was answered. The install is a job that B
+cancels until the swap starts; a window close during it is refused and cancels the download instead. Then
+**Restart now** starts the new GUI with no arguments (it reopens the last workspace and picks fullscreen by
+itself; the environment is kept) and closes the old one. No workspace file is read or written.
+
+**Release contract.** Once a version is installed its updater cannot be fixed, so every release keeps all of
+these (`scripts/release.sh <version>` checks the ones a script can):
+
+- versions only grow, and a published version is never re-tagged, re-created or re-uploaded (a copy may be
+  half-way through downloading it, and its checksum is already out);
+- the tag is `v` + the Cargo version, which is also the version in the asset names (`.github/workflows/windows.yml`
+  fails a tag build when they differ); no pre-release is ever marked Latest;
+- the four assets go up in one `gh release create`, so no copy ever sees a release without them:
+  `fl-modman-X.Y.Z-x86_64.AppImage`, `fl-modman-X.Y.Z-windows-x86_64.zip` and a `<name>.sha256` for each, ASCII,
+  holding `<hex>  <name>` as `sha256sum` writes it;
+- the Windows zip holds `fl-modman.exe` and `fl-modman-gui.exe` at its top, compressed with Deflate only, and the
+  two are self-contained forever: the updater takes nothing else out of the zip, so anything more a version needs
+  is created by the exe at its first start;
+- an old copy jumps straight to Latest, whatever it is: every release carries the assets under these names, and
+  `workspace/migrate.rs` keeps every step from every format ever released;
+- the repository and its owner keep serving `NoRoboto/fl-modman` (GitHub's redirect after a rename is not
+  enough: a URL outside that path is refused);
+- a release without the asset under this name is the "download it by hand" signal: older copies then show
+  `fl-modman X is available: <releases page>` instead of updating. It is the only way out of this contract, to be
+  used on purpose (a packaging change);
+- the host has `curl` (Windows 10 and later ship it);
+- the AppImage keeps its file name on disk after an update, whatever version it holds;
+- the GUI starts with no arguments after an update, so it must keep opening the last workspace on its own.
+
+**Publishing a release.** With the tree clean at tag `vX.Y.Z`, put the four files in `dist/`: the AppImage and
+its `.sha256` from `scripts/build-appimage.sh`, the zip and its `.sha256` from the `windows` workflow run of the
+tag (artifact `fl-modman-windows`). Then run `scripts/release.sh X.Y.Z` (needs git, cargo, sha256sum, unzip). It
+checks that the tree is clean and HEAD is the tag, that the Cargo version is `X.Y.Z`, that the four files are
+there under their exact names, that each `.sha256` is one ASCII line `<hex>  <name>` (no BOM, no CR) and
+`sha256sum -c` accepts it, and that the zip has both exes at its top and is Deflate only. It publishes nothing:
+it prints the one `gh release create vX.Y.Z --verify-tag … <the four files>` command to run.
+
+**If a release is bad.** `gh release edit vX.Y.Z --prerelease` takes it out of Latest at once: `releases/latest`
+falls back to the release before it, so no more copies are offered it (the ones that took it stay on it: an
+update never downgrades). Then publish the next version with the fix; never re-upload. To rehearse a release
+before it is Latest, publish it as a pre-release and run `fl-modman update --tag vX.Y.Z --yes` on a test install;
+the same command with an older tag puts a copy back by hand.
 
 **Import.** zip, 7z and rar in process only (rar with `rars`, RAR 1.5 to 7); no system extractor is ever run, since
 none would be held to the limits. A password-protected rar or 7z (also with encrypted headers) is refused with "the
@@ -177,6 +302,10 @@ v0.3.0 and v0.4.x did not write `format`: a `state.toml` without it gets the sch
   hashes, nothing is rehashed.
 - A workspace whose `format` is newer than the app is refused before anything is written: "this workspace was
   written by a newer fl-modman (format N); update fl-modman". The GUI shows the same error.
+- A workspace that is already open is not saved over a newer one either (`Workspace::save`): when the `format`
+  in the `state.toml` on disk is above this build's (after an update, the new fl-modman migrated it while the old
+  one was still open), saving fails with "This workspace was updated by a newer fl-modman. Restart fl-modman." A
+  missing or unreadable `state.toml` does not block saving.
 
 Rules for a change to any of these files:
 
@@ -192,11 +321,11 @@ it. The public API stays flat (`fl_core::{build, plan, manifest, import, setting
 
 | Layer | Files | Contents |
 |---|---|---|
-| `domain/` | `paths target base build plan manifest hash` | Pure model: no filesystem, no processes. `targets/fl27.toml`, tree manifests and the base snapshot type, `mod.toml` → `Package` (`Package::new` validates), build (desired tree, documents, conflicts), plan. |
+| `domain/` | `paths target base build plan manifest hash release` | Pure model: no filesystem, no processes. `targets/fl27.toml`, tree manifests and the base snapshot type, `mod.toml` → `Package` (`Package::new` validates), build (desired tree, documents, conflicts), plan; the release JSON, version order and package per platform. |
 | `kinds/` | `livecpk lua stadium download loose` | One `ModKind` per mod type: `detect` (confidence that an extracted root is this kind), `contribute` (payload layout, puts, `cpk_root`/`lua_module`/`map_teams`), `describe` (label, `--type` value). `KINDS` is a static registry; no runtime loading. |
 | `codec/` | `sider_ini map_teams settings_dat graphics` | Byte-exact codecs (`render(parse(x)) == x`; binary files write only documented bytes). |
 | `ports.rs` | | `Host`: the game-running check and archive extraction, the two things a Windows build would replace. |
-| `adapters/` | `linux fs detect` | The Linux `Host` (`/proc`, in-process zip/7z/rar), the filesystem edge (atomic writes, hardlink-or-copy, walk, hashing: plain functions, `std::fs` is already portable), game discovery. |
+| `adapters/` | `linux fs detect update` | The Linux `Host` (`/proc`, in-process zip/7z/rar), the filesystem edge (atomic writes, hardlink-or-copy, walk, hashing: plain functions, `std::fs` is already portable), game discovery, the update download (`curl`) and file swap. |
 | `workspace/` | `mod migrate apply scan index import settings usage` | State, history and generations; format migrations; apply/recover/restore/rollback/accept-drift with the drift check; cached scans and the base snapshot; `index.json` and package loading; import; `settings.dat` + `GRAPHICS000000` files; disk usage. |
 
 **Add a mod kind:** write `kinds/<kind>.rs` with a unit struct implementing `ModKind` (`detect` returns 0 or a
@@ -213,8 +342,10 @@ disable all → rollback byte-identical round trip, crash recovery, drift refuse
 running-game check, a synthetic 612-byte `settings.dat` and 19-byte `GRAPHICS000000` (the spec's preset rows byte for byte), discovery on a synthetic home, the payload index (plan unchanged by a same-size payload edit that `check` reports,
 lazy index migration), the lazy base (init reads no file contents, touched base files hashed and kept, size/mtime
 drift, `check` vs `check --full`), workspaces frozen from the v0.3.0 and v0.4.1 binaries migrated and then applying,
-rolling back and disabling all byte for byte (a failed migration changes nothing; a newer format is refused), and one CLI end-to-end
-run. `cargo test --release -p fl-core --test bench -- --ignored --nocapture` times plan on a synthetic 16,000-file /
+rolling back and disabling all byte for byte (a failed migration changes nothing; a newer format is refused, also when saving), the
+updater offline (the offer's three outcomes, URLs built locally, each curl exit code's message, the cancel of a
+running child, each refusal of a copy that cannot update itself, the Windows swap and its way back, each state the
+start-up tidy can find), and one CLI end-to-end run. `cargo test --release -p fl-core --test bench -- --ignored --nocapture` times plan on a synthetic 16,000-file /
 1 GiB mod (`FL_BENCH_FILES`, `FL_BENCH_KIB`) and init on a 20,000-file game (`FL_BENCH_GAME_FILES`; 60 ms on Linux).
 
 ## Removed earlier (grilling Q13)

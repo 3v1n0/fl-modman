@@ -127,6 +127,32 @@ fn write_folder(file: &std::path::Path, dir: &std::path::Path) {
     let _ = std::fs::write(file, dir.to_string_lossy().as_bytes());
 }
 
+/// "Check for new versions at start": on unless it was turned off.
+pub fn saved_update_check() -> bool {
+    let text = choice("update-check").and_then(|f| std::fs::read_to_string(f).ok());
+    text.is_none_or(|t| t.trim() != "off")
+}
+
+pub fn save_update_check(on: bool) {
+    if let Some(f) = choice("update-check") {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, if on { "on" } else { "off" });
+    }
+}
+
+/// The version the player answered "Later" to: the update question is not repeated for it.
+pub fn saved_declined_update() -> Option<String> {
+    let text = std::fs::read_to_string(choice("update-declined")?).ok()?;
+    Some(text.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+pub fn save_declined_update(version: &str) {
+    if let Some(f) = choice("update-declined") {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, version);
+    }
+}
+
 /// Heads, tabs, numbers: Barlow Semi Condensed Bold.
 pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("display".into()))

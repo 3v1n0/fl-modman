@@ -3,6 +3,7 @@
 pub mod detect;
 pub mod fs;
 mod host;
+pub mod update;
 
 use crate::ports::Host;
 

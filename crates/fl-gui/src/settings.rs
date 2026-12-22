@@ -201,6 +201,10 @@ pub fn save(app: &mut App) {
 }
 
 impl Settings {
+    pub fn unsaved(&self) -> bool {
+        !changes(self).is_empty()
+    }
+
     /// The UDP port picker is taking the D-pad.
     pub fn editing(&self) -> bool {
         self.port.as_ref().is_some_and(|p| p.0.editing)
@@ -232,6 +236,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     // Sized for a two-digit count, so the column keeps its width while the count changes.
     let split = ui::Split::new(ui, &["Revert", "Save (00 change(s))"]);
     let (bg, palette) = (&mut app.bg, &mut app.palette);
+    let mut update = None;
     split.body(ui, |ui| {
         // fl-modman's own look: applied at once, kept for the next start.
         ui::card(ui, "Look", |ui| {
@@ -252,6 +257,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 crate::theme::save_background(*bg);
             }
         });
+        update = crate::updates::card(ui, &mut app.nav, &mut app.updates);
         if s.missing {
             ui::card(ui, "No settings.dat yet", |ui| {
                 let hint = settings::DAT_HINT;
@@ -298,6 +304,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             doctor(ui, s.doctor.as_ref().and_then(Option::as_ref));
         }
     });
+    if let Some(p) = update {
+        return crate::updates::pressed(app, p);
+    }
     let n = changes(s).len();
     let (save, mut pressed) = (format!("Save ({n} change(s))"), None);
     // The rendering options save without settings.dat.
