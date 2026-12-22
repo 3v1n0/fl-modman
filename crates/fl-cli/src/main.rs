@@ -440,7 +440,11 @@ fn detect_cmd(home: &Path, all: bool) -> Result<()> {
     };
     if found.games.is_empty() {
         match all {
-            true => println!("no FL_2027.exe found: fl-modman init <game-dir> with its folder"),
+            true if found.stopped_early => println!(
+                "the search stopped after {} folders without finding FL_2027.exe; run: fl-modman init \"<game folder>\"",
+                detect::SEARCH_FOLDERS
+            ),
+            true => println!("no FL_2027.exe found; run: fl-modman init \"<game folder>\""),
             false => {
                 println!("no FL_2027.exe found in the usual places: try fl-modman detect --all")
             }

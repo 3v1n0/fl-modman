@@ -17,6 +17,8 @@ type Candidate = (PathBuf, Option<PathBuf>);
 #[derive(Default)]
 pub struct Pick {
     games: Vec<Candidate>,
+    /// `games` paired with prefixes and ranked, made once per change.
+    list: Vec<Candidate>,
     prefixes: Vec<PathBuf>,
     /// The browser, and whether it picks a prefix (else a game folder).
     browse: Option<(bool, Browser)>,
@@ -52,7 +54,7 @@ pub fn ranked(mut list: Vec<Candidate>, has_workspace: impl Fn(&Path) -> bool) -
             .take_while(|(a, b)| a == b)
             .count()
     };
-    list.sort_by_key(|(g, p)| {
+    list.sort_by_cached_key(|(g, p)| {
         let own = p.as_ref().is_some_and(|p| g.starts_with(p));
         let near = p.as_ref().map_or(0, |p| shared(g, p));
         (!has_workspace(g), !own, std::cmp::Reverse(near))
@@ -74,9 +76,13 @@ fn search(app: &mut App) {
     app.run(&label, || {
         let found = detect::search(&home(), EXE);
         Ok(Box::new(|app: &mut App| {
-            let n = found.games.len();
+            let (n, early) = (found.games.len(), found.stopped_early);
             detected(app, found);
             match n {
+                0 if early => app.error(format!(
+                    "The search stopped after {} folders without finding {EXE}: choose its folder.",
+                    detect::SEARCH_FOLDERS
+                )),
                 0 => app.error(format!(
                     "No {EXE} found on this computer: choose its folder."
                 )),
@@ -102,9 +108,21 @@ pub fn detected(app: &mut App, found: Found) {
     let dirs = app.pick.games.iter().map(|g| app.ws_dir_for(&g.0));
     let mut dirs: Vec<PathBuf> = dirs.filter(|d| d.join("state.toml").is_file()).collect();
     dirs.dedup();
+    relist(app);
+    // Never opened without asking: a planted workspace (a USB stick, a network drive) would
+    // send every later apply into the folder its state.toml names. The last one used opens at
+    // start (App::new).
     if app.ws_override.is_none() && dirs.len() == 1 {
-        app.open(dirs.remove(0));
+        let dir = dirs.remove(0);
+        let body = format!("Workspace: {}", dir.display());
+        app.ask("Open this workspace?", body, "Open", Act::Open(dir));
     }
+}
+
+/// Pairs and ranks the installs once, for the list the screen draws every frame.
+fn relist(app: &mut App) {
+    let has_ws = |g: &Path| app.ws_dir_for(g).join("state.toml").is_file();
+    app.pick.list = ranked(candidates(&app.pick.games, &app.pick.prefixes), has_ws);
 }
 
 /// Wine prefixes exist only on Linux; on Windows the game's settings live in Documents.
@@ -155,8 +173,14 @@ fn browse(app: &mut App, ui: &mut Ui) {
     app.pick.browse = None;
     app.nav.reset();
     match picked {
-        Some(p) if for_prefix => app.pick.prefixes.push(p),
-        Some(p) if p.join(EXE).is_file() => app.pick.games.push((p, None)),
+        Some(p) if for_prefix => {
+            app.pick.prefixes.push(p);
+            relist(app);
+        }
+        Some(p) if p.join(EXE).is_file() => {
+            app.pick.games.push((p, None));
+            relist(app);
+        }
         Some(p) => app.error(format!("No {EXE} in {}.", p.display())),
         None => {}
     }
@@ -175,8 +199,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             "Game folder"
         };
         ui::card(ui, title, |ui| {
-            let has_ws = |g: &Path| app.ws_dir_for(g).join("state.toml").is_file();
-            for (g, p) in ranked(candidates(&app.pick.games, &app.pick.prefixes), has_ws) {
+            for (g, p) in app.pick.list.clone() {
                 let label = match WINE {
                     true => format!("{}\nprefix: {}", g.display(), show_path(p.as_deref())),
                     false => g.display().to_string(),

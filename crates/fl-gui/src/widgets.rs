@@ -197,6 +197,8 @@ impl Browser {
             Some(0) => return Some(None),
             Some(1) if self.up() => nav.reset(),
             Some(1) => {}
+            // "This computer" (the drive list) is not a folder to use.
+            Some(_) if self.dir.as_os_str().is_empty() => {}
             Some(_) => return Some(Some(self.dir.clone())),
             None => {}
         }

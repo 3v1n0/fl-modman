@@ -187,11 +187,12 @@ To manage one, import its archive again.
 <details>
 <summary><b>It does not find my game. Can I give the folder myself?</b></summary>
 
-Yes. On the first screen, **Choose another folder…** opens a folder browser: go up past a drive's root to
-switch drives (Windows), then pick the folder that has `FL_2027.exe`. **Search this computer…** looks for
-`FL_2027.exe` on every drive (Windows) or in your home folder and mount points (Linux); it only reads folder
-listings, needs no admin rights, and skips folders it may not open. When it finds several installs, you pick
-one. CLI: `fl-modman detect --all`, then `fl-modman init "<game folder>"`.
+Yes. On the first screen, **Choose another folder…** opens a folder browser: on Windows press **Up one
+folder** until you see your drives (C:, D:…), then open the folder that has `FL_2027.exe`. **Search this
+computer…** looks for the game on every drive (Windows), or in your home folder, SD card and other drives
+(Linux, Steam Deck, ROG Ally). It only reads folder names, needs no admin rights, sends nothing anywhere, and
+skips folders it may not open. When it finds several installs, you pick one. CLI: `fl-modman detect --all`,
+then `fl-modman init "<game folder>"`.
 </details>
 
 <details>
