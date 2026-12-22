@@ -22,7 +22,8 @@ engine behind the future GUI and a dev/test tool, not a polished user interface.
 ## Commands
 
 ```sh
-fl-modman detect                         # candidates: game folders (FL_2027.exe) and prefixes with SPGAME/Football Life
+fl-modman detect [--all]                 # candidates: game folders (FL_2027.exe) and prefixes with SPGAME/Football Life;
+                                         # --all searches every drive (Windows) or home and the mount points (Linux)
 fl-modman init <game> [--prefix <pfx>]   # workspace + base snapshot
 export FL_MODMAN=<workspace>             # or pass -w <workspace> to every command below
 fl-modman import <archive|dir> [--type livecpk|lua|stadium|download|loose] [--team <id>[,<slot>]] [--root <path>]...

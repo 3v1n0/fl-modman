@@ -49,6 +49,26 @@ pub fn detect(app: &mut App) {
     });
 }
 
+/// Searches the whole computer (every drive; on Linux home and the mount points); the user
+/// then picks among all the installs listed.
+fn search(app: &mut App) {
+    let label = format!("Searching this computer for {EXE} (up to a few minutes)…");
+    app.run(&label, || {
+        let found = detect::search(&home(), EXE);
+        Ok(Box::new(|app: &mut App| {
+            let n = found.games.len();
+            detected(app, found);
+            match n {
+                0 => app.error(format!(
+                    "No {EXE} found on this computer: choose its folder."
+                )),
+                1 => app.info("Found 1 install."),
+                n => app.info(format!("Found {n} installs: pick the one to use.")),
+            }
+        }))
+    });
+}
+
 /// Merges a detection; opens the workspace directly when exactly one install has one.
 pub fn detected(app: &mut App, found: Found) {
     for g in found.games {
@@ -76,6 +96,7 @@ const WINE: bool = cfg!(unix);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Rescan,
+    Search,
     Prefix,
     Folder,
 }
@@ -84,6 +105,7 @@ impl Choice {
     fn label(self) -> &'static str {
         match self {
             Choice::Rescan => "Scan again",
+            Choice::Search => "Search this computer…",
             Choice::Prefix => "Choose a Wine prefix…",
             Choice::Folder => "Choose another folder…",
         }
@@ -147,20 +169,28 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
             if app.pick.games.is_empty() {
                 ui.weak(if WINE {
-                    "No install found in ~/Games or the Steam libraries."
+                    "No install found in ~/Games or the Steam libraries: search this computer, or \
+                     choose its folder."
                 } else {
-                    "No install found in ~\\Games, C:\\Games, D:\\Games, the Desktop or the Steam libraries."
+                    "No install found in the usual places (~\\Games, the Desktop, Steam, near each \
+                     drive's root): search this computer, or choose its folder."
                 });
             }
         })
     });
     let choices: &[Choice] = match WINE {
-        true => &[Choice::Rescan, Choice::Prefix, Choice::Folder],
-        false => &[Choice::Rescan, Choice::Folder],
+        true => &[
+            Choice::Rescan,
+            Choice::Search,
+            Choice::Prefix,
+            Choice::Folder,
+        ],
+        false => &[Choice::Rescan, Choice::Search, Choice::Folder],
     };
     let labels: Vec<&str> = choices.iter().map(|c| c.label()).collect();
     match ui::actions(ui, &mut app.nav, &labels).map(|i| choices[i]) {
         Some(Choice::Rescan) => detect(app),
+        Some(Choice::Search) => search(app),
         Some(c) => {
             let for_prefix = c == Choice::Prefix;
             app.pick.browse = Some((for_prefix, Browser::new(&home(), false)));

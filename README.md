@@ -151,7 +151,7 @@ The AppImage runs the CLI when `cli` is the first argument (`./fl-modman.AppImag
 From a source build the binary is `fl-modman`.
 
 ```sh
-fl-modman detect                          # list FL27 installs and Wine prefixes
+fl-modman detect                          # list FL27 installs and Wine prefixes (--all: whole computer)
 fl-modman init ~/Games/FL27               # workspace in ~/Games/fl-modman + base snapshot
 export FL_MODMAN=~/Games/fl-modman        # or pass -w <workspace> to each command
 
@@ -182,6 +182,16 @@ They stay as they are. `init` records the game as it is, hand-installed mods inc
 shows them under **Already in the game**. They sit below every mod fl-modman installs, and they
 cannot be switched off or moved, because fl-modman does not know which files belong to which mod.
 To manage one, import its archive again.
+</details>
+
+<details>
+<summary><b>It does not find my game. Can I give the folder myself?</b></summary>
+
+Yes. On the first screen, **Choose another folder…** opens a folder browser: go up past a drive's root to
+switch drives (Windows), then pick the folder that has `FL_2027.exe`. **Search this computer…** looks for
+`FL_2027.exe` on every drive (Windows) or in your home folder and mount points (Linux); it only reads folder
+listings, needs no admin rights, and skips folders it may not open. When it finds several installs, you pick
+one. CLI: `fl-modman detect --all`, then `fl-modman init "<game folder>"`.
 </details>
 
 <details>

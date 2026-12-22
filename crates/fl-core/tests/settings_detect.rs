@@ -241,3 +241,42 @@ fn detect_finds_games_and_prefixes() {
     );
     assert_eq!(found.prefixes, [home.join(pfx), umu]);
 }
+
+#[test]
+fn search_finds_every_install_under_the_roots_and_keeps_to_its_bounds() {
+    let root = fresh("search-root");
+    write_files(
+        &root,
+        &[
+            ("a/Games/Football Life 2027/FL_2027.exe", ""),
+            ("b/x/y/z/w/FL27 copy/fl_2027.exe", ""),
+            ("c/$RECYCLE.BIN/old/FL_2027.exe", ""),
+            ("d/one/two/three/four/five/six/seven/eight/FL_2027.exe", ""),
+        ],
+    );
+    let roots = [root.clone(), root.join("a")];
+    let found = detect::search_in(&roots, "FL_2027.exe", 6, usize::MAX);
+    // Both installs, once each although `a` is reached from two roots; the recycle bin is
+    // skipped and the ninth level is past the depth.
+    assert_eq!(
+        found.games,
+        [
+            (root.join("a/Games/Football Life 2027"), None),
+            (root.join("b/x/y/z/w/FL27 copy"), None),
+        ]
+    );
+    // Out of folders to read: nothing past the budget.
+    let few = detect::search_in(&roots, "FL_2027.exe", 6, 2);
+    assert!(few.games.is_empty(), "{:?}", few.games);
+}
+
+#[cfg(unix)]
+#[test]
+fn search_does_not_follow_folder_links() {
+    let root = fresh("search-links");
+    write_files(&root, &[("real/FL27/FL_2027.exe", "")]);
+    std::os::unix::fs::symlink(&root, root.join("real/loop")).unwrap();
+    std::os::unix::fs::symlink(root.join("real/FL27"), root.join("link")).unwrap();
+    let found = detect::search_in(std::slice::from_ref(&root), "FL_2027.exe", 8, usize::MAX);
+    assert_eq!(found.games, [(root.join("real/FL27"), None)]);
+}
