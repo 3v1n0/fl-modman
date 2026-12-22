@@ -9,6 +9,8 @@ pub const API: &str = "https://api.github.com/repos/NoRoboto/fl-modman/";
 pub const DOWNLOADS: &str = "https://github.com/NoRoboto/fl-modman/releases/download/";
 /// Where a player downloads a release by hand.
 pub const PAGE: &str = "https://github.com/NoRoboto/fl-modman/releases/latest";
+/// Where [`PAGE`] redirects to, followed by the latest release's tag.
+const TAGS: &str = "https://github.com/NoRoboto/fl-modman/releases/tag/";
 
 /// A file of a release: only its name is read, never GitHub's URL for it (see [`Download`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -43,6 +45,29 @@ impl Release {
     pub fn newer_than(&self, current: &str) -> bool {
         let (latest, current) = (parse_version(&self.tag_name), parse_version(current));
         !self.draft && !self.prerelease && matches!((latest, current), (Some(l), Some(c)) if l > c)
+    }
+}
+
+/// The release tag in the `location` header of `headers` (curl `-I` on [`PAGE`]), when it is ours.
+pub fn tag_in_redirect(headers: &str) -> Option<&str> {
+    let location = headers.lines().find_map(|l| {
+        let (name, value) = l.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("location")
+            .then(|| value.trim())
+    })?;
+    let tag = location.strip_prefix(TAGS)?;
+    parse_version(tag).map(|_| tag)
+}
+
+/// A published release known only by its tag and the files seen to exist (no API answer).
+pub fn known(tag: &str, files: &[String]) -> Release {
+    let assets = files.iter().map(|name| Asset { name: name.clone() });
+    Release {
+        tag_name: tag.into(),
+        draft: false,
+        prerelease: false,
+        assets: assets.collect(),
     }
 }
 
@@ -174,6 +199,42 @@ pub fn sha256_in(text: &str, file: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latest_tag_is_read_from_the_page_redirect_only_when_it_is_ours() {
+        let ok = "HTTP/2 302 \r\nserver: github.com\r\nLocation: https://github.com/NoRoboto/fl-modman/releases/tag/v0.5.0\r\n\r\n";
+        assert_eq!(tag_in_redirect(ok), Some("v0.5.0"));
+        let lower = "location: https://github.com/NoRoboto/fl-modman/releases/tag/v1.2.3\n";
+        assert_eq!(tag_in_redirect(lower), Some("v1.2.3"));
+        for bad in [
+            "HTTP/2 200 \r\n\r\n",
+            "location: https://github.com/other/fl-modman/releases/tag/v9.9.9\r\n",
+            "location: https://github.com/NoRoboto/fl-modman/releases/tag/v1.2.3-rc1\r\n",
+            "location: https://github.com/NoRoboto/fl-modman/releases/tag/../../evil\r\n",
+            "location: https://github.com/NoRoboto/fl-modman/releases\r\n",
+            "x-location: https://github.com/NoRoboto/fl-modman/releases/tag/v1.2.3\r\n",
+        ] {
+            assert_eq!(tag_in_redirect(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_release_known_by_tag_is_offered_only_with_this_platforms_files() {
+        let name = Platform::Linux.asset_name("0.5.0");
+        let both = [name.clone(), format!("{name}.sha256")];
+        let d = match offer(&known("v0.5.0", &both), "0.4.4", Some(Platform::Linux)) {
+            Offer::Install(d) => d,
+            o => panic!("{o:?}"),
+        };
+        assert_eq!(d.url, format!("{DOWNLOADS}v0.5.0/{name}"));
+        // Its files are missing (a future packaging): the player is sent to the page.
+        let o = offer(&known("v0.5.0", &[]), "0.4.4", Some(Platform::Linux));
+        assert_eq!(o, Offer::ByHand("0.5.0".into()));
+        assert_eq!(
+            offer(&known("v0.4.4", &both), "0.4.4", Some(Platform::Linux)),
+            Offer::UpToDate
+        );
+    }
 
     /// GitHub's `releases/latest` for v0.4.3, cut to the fields read plus a few ignored ones.
     const LATEST: &str = r#"{

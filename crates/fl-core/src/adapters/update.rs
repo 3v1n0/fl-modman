@@ -82,18 +82,65 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 
 pub fn latest(max_secs: u64) -> Result<Release> {
     let url = format!("{}releases/latest", release::API);
-    parse(&get(&url, None, max_secs, &NEVER)?)
+    match get(&url, None, max_secs, &NEVER) {
+        Ok(json) => parse(&json),
+        Err(Fetch::NoCurl) => Err(Fetch::NoCurl.into()),
+        // The API allows few requests an hour per network; the release page has no such limit.
+        Err(api) => match latest_tag(max_secs) {
+            Some(tag) => Ok(by_tag(&tag, max_secs)?),
+            None => Err(api.into()),
+        },
+    }
+}
+
+/// The latest release's tag, read from where the release page redirects to.
+fn latest_tag(max_secs: u64) -> Option<String> {
+    let mut c = curl_base(max_secs);
+    c.arg("-I").arg(PAGE).stdout(Stdio::piped());
+    match run(&mut c, &NEVER) {
+        Ok(Ran::Exit { stdout, .. }) => {
+            let headers = String::from_utf8_lossy(&stdout);
+            release::tag_in_redirect(&headers).map(str::to_owned)
+        }
+        _ => None,
+    }
+}
+
+/// The release tagged `tag` without the API: it has this platform's package when its `.sha256` is there.
+fn by_tag(tag: &str, max_secs: u64) -> std::result::Result<Release, Fetch> {
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    let Some(name) = release::Platform::current().map(|p| p.asset_name(version)) else {
+        return Ok(release::known(tag, &[]));
+    };
+    let sum = format!("{name}.sha256");
+    let url = format!("{}{tag}/{sum}", release::DOWNLOADS);
+    match get(&url, None, max_secs, &NEVER) {
+        Ok(_) => Ok(release::known(tag, &[name, sum])),
+        // No such file: not a release this copy installs.
+        Err(Fetch::Exit(Some(22))) => Ok(release::known(tag, &[])),
+        Err(e) => Err(e),
+    }
 }
 
 /// The release tagged `tag` (`v0.5.0`), whatever its age or state, within `max_secs`.
 pub fn tagged(tag: &str, max_secs: u64) -> Result<Release> {
     let url = release::tag_url(tag)?;
-    let json = get(&url, None, max_secs, &NEVER).map_err(|f| match f {
-        Fetch::Exit(Some(22)) => input(format!(
-            "GitHub has no release {tag} (or it refused the request). Nothing was changed."
-        )),
-        f => f.into(),
-    })?;
+    let json = match get(&url, None, max_secs, &NEVER) {
+        Ok(json) => json,
+        Err(Fetch::NoCurl) => return Err(Fetch::NoCurl.into()),
+        // Without the API: the tag is real when its `.sha256` is there.
+        Err(_) => {
+            let [a, b, c] = parse_version(tag).unwrap_or_default();
+            let r = by_tag(&format!("v{a}.{b}.{c}"), max_secs)?;
+            return match r.assets.is_empty() {
+                false => Ok(r),
+                true => Err(input(format!(
+                    "GitHub has no release {tag} for this system (or it refused the request). \
+                     Nothing was changed."
+                ))),
+            };
+        }
+    };
     let r = parse(&json)?;
     match parse_version(&r.tag_name) == parse_version(tag) {
         true => Ok(r),
@@ -151,15 +198,22 @@ fn get(
 
 /// curl for `url`, to its standard output (options: docs/engine.md, "Update").
 fn curl_command(url: &str, max_secs: u64) -> Command {
+    let mut c = curl_base(max_secs);
+    c.args(["-fL", "--max-redirs", "5", "--proto-redir", "=https"]);
+    c.args(["--speed-limit", "1024", "--speed-time", "30"]);
+    c.arg(url);
+    c
+}
+
+/// curl with what every request shares: no config file, no globbing, https only, the time limits.
+fn curl_base(max_secs: u64) -> Command {
     let program = curl_program(cfg!(windows), std::env::var_os("SystemRoot"));
     let mut c = super::host::command(program);
     // `-q` only works as the first argument.
-    c.args(["-q", "-g", "-fsSL", "--max-redirs", "5"]);
-    c.args(["--proto", "=https", "--proto-redir", "=https"]);
+    c.args(["-q", "-g", "-sS", "--proto", "=https"]);
     c.args(["--connect-timeout", "15"]);
-    c.args(["--speed-limit", "1024", "--speed-time", "30"]);
     c.arg("--max-time").arg(max_secs.to_string());
-    c.arg(url).stdin(Stdio::null());
+    c.stdin(Stdio::null());
     c
 }
 
