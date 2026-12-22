@@ -197,7 +197,8 @@ workspace, switched off, so `rollback` to a generation that used it still works.
 
 A file fl-modman does not know is still installed, by its detected type, with a `note:` that says
 the install was guessed. The note names the files that often depend on the game version (program
-files, compiled Lua) and prints the two commands that switch the mod off if the game stops starting.
+files, compiled Lua) and, when the mod is on, prints the two commands that switch it off if the game
+stops starting.
 
 Mods you installed by hand before `init` stay in place, but fl-modman does not manage them.
 Re-import them to manage them.

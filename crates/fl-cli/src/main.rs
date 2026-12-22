@@ -184,9 +184,17 @@ fn command_from(args: &[String], whole: bool, more: &[&str]) -> String {
     // A workspace option written after `import` still belongs to the other command.
     let end = dashes.map_or(args.len(), |d| d.max(cut));
     let glued = |a: &str| a.starts_with("--workspace=") || (a.starts_with("-w") && a.len() > 2);
-    let late = |i: &usize| !whole && (value(*i) || value(*i + 1) || glued(&args[*i]));
-    let late = (cut..end).filter(late).map(|i| args[i].as_str());
-    let words = args[..cut].iter().map(String::as_str).chain(late);
+    let option = |i: usize| !value(i) && (value(i + 1) || glued(&args[i]));
+    // Only the last workspace option counts, as for the run itself.
+    let last = (0..end).rev().find(|&i| option(i));
+    let keep = |i: &usize| match option(*i) || value(*i) {
+        true => !whole && (Some(*i) == last || (value(*i) && Some(*i - 1) == last)),
+        false => *i < cut,
+    };
+    let early = |i: &usize| whole && *i < cut;
+    let words = (0..end)
+        .filter(|i| early(i) || keep(i))
+        .map(|i| args[i].as_str());
     let words = words
         .chain(more.iter().copied())
         .chain(rest.iter().map(String::as_str));
@@ -301,7 +309,7 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 "enabled"
             };
-            let plain = |v: String| v.chars().filter(|c| !c.is_control()).collect::<String>();
+            let plain = |v: String| printable(&v);
             let version = |id: &str| ws.manifest(id).ok().and_then(|m| m.version).map(plain);
             let place = match &update {
                 Some(old) => match (version(old), version(id)) {
@@ -345,7 +353,7 @@ fn run(cli: Cli) -> Result<()> {
                 let version = versions.then(|| ws.manifest(m).ok()?.version);
                 let version = version.flatten().unwrap_or_default();
                 // A version is free text of a mod.toml: no control characters on the terminal.
-                let version: String = version.chars().filter(|c| !c.is_control()).collect();
+                let version = printable(&version);
                 match version.is_empty() {
                     true => println!("{i:3}  [{on}] {m}"),
                     false => println!("{i:3}  [{on}] {m}  {version}"),
@@ -715,6 +723,8 @@ mod command_tests {
             (&["import", "--workspace=ws", "x.zip"], "'--workspace=ws'"),
             (&["import", "-wws", "x.zip"], "-wws"),
             (&["import", "--", "-w", "x.zip"], ""),
+            (&["-w", "a", "import", "x.zip", "-w", "b"], "-w b"),
+            (&["--workspace=a", "import", "-wb", "x.zip"], "-wb"),
         ] {
             let want = format!("  fl-modman {kept} disable x").replace("  disable", " disable");
             assert_eq!(command_from(&args(given), false, &["disable", "x"]), want);

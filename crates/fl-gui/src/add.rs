@@ -118,9 +118,9 @@ fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
     let conflicts: Vec<String> = m.conflicts.iter().map(ToString::to_string).collect();
     let labels = ["Discard", "Keep"];
     let split = ui::Split::new(ui, &labels);
-    // Its own scroll position: the file browser's must not carry over.
+    // Its own scroll position per mod: neither the file browser's nor the last preview's.
     let body = |ui: &mut Ui| {
-        ui.push_id("preview", |ui| {
+        ui.push_id(("preview", &m.id), |ui| {
             split.body(ui, |ui| {
                 // First on the screen: the cards below can run past its bottom edge.
                 let head =

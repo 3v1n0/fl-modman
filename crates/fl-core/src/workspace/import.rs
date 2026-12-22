@@ -133,8 +133,11 @@ fn listing<'a>(dir: &Path, base: &'a Snapshot, t: &'a Target) -> Result<Listing<
 /// Descends single wrapper folders until a level classifies; else searches for candidates: one
 /// is the root, several are ambiguous. With none, a given `kind` takes the folder the wrappers led
 /// to; else it is an error that lists what that folder holds.
+/// How many folders below the start the search for mod roots goes.
+const SEARCH_DEPTH: usize = 4;
+
 fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Result<PathBuf> {
-    let mut dir = top.to_path_buf();
+    let (mut dir, mut wrappers) = (top.to_path_buf(), 0);
     loop {
         let l = listing(&dir, base, t)?;
         if kinds::detect(&l).is_some() {
@@ -144,17 +147,32 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
             (true, [only]) => dir.push(only),
             _ => break,
         }
+        wrappers += 1;
     }
     let reached = dir;
-    // Depth counts from where the wrappers end, so a deeply wrapped mod keeps every part.
-    let (mut found, mut todo) = (Vec::new(), vec![(reached.clone(), 0)]);
+    // Depth counts from where the wrappers end, so a deeply wrapped mod keeps every part;
+    // with a given type it counts from the top, as in 0.5.0, so the wrapper stays the root.
+    let start = if kind.is_some() { wrappers } else { 0 };
+    let (mut found, mut todo) = (Vec::new(), vec![(reached.clone(), start)]);
     while let Some((dir, depth)) = todo.pop() {
         let l = listing(&dir, base, t)?;
         match kinds::detect(&l) {
             Some(k) => found.push((rel(top, &dir), k)),
-            None if depth < 4 => todo.extend(l.dirs.iter().map(|d| (dir.join(d), depth + 1))),
+            None if depth < SEARCH_DEPTH => {
+                todo.extend(l.dirs.iter().map(|d| (dir.join(d), depth + 1)));
+            }
             None => {}
         }
+    }
+    // A folder of pictures can look like a stadium: it is no root while a real one exists.
+    let mut real = Vec::new();
+    for (root, k) in &found {
+        if !is_doc(&top.join(root))? {
+            real.push((root.clone(), *k));
+        }
+    }
+    if !real.is_empty() {
+        found = real;
     }
     // One candidate is the root when everything beside it on the way down is documentation or
     // media (a screenshots folder, an install guide); else importing it would drop content.
@@ -330,7 +348,7 @@ fn recognise(src: &Path, opt: &Options, catalog: &Lazy) -> Result<Option<Release
 
 /// The version of a mod as a message shows it: free text of a `mod.toml`, so no control characters.
 fn shown(version: Option<&String>) -> String {
-    let plain = |v: &String| v.chars().filter(|c| !c.is_control()).collect();
+    let plain = |v: &String| printable(v);
     version.map_or("(version not recorded)".into(), plain)
 }
 

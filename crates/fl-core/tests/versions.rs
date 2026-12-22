@@ -222,6 +222,47 @@ fn parts_of_a_mod_under_three_wrapper_folders_are_all_offered_as_roots() {
 }
 
 #[test]
+fn a_deep_folder_of_pictures_is_no_second_root() {
+    let files = [
+        ("P/modules/a.lua", "-- text"),
+        ("P/Shots/2027/Night/More/stadium-1.gif", "gif"),
+    ];
+    let pack = zip(&fresh("ver-shots-zip").join("Shots.zip"), &files);
+    let (_, mut ws) = lab("ver-shots");
+    let m = import(&mut ws, &pack, Options::default()).unwrap();
+    assert_eq!((m.root.as_str(), m.files.len()), ("P/modules", 1));
+}
+
+#[test]
+fn a_given_type_keeps_the_wrapper_folder_as_root_despite_a_deep_program_file() {
+    let files = [
+        ("P/Q/R/shots/1.png", "png"),
+        ("P/Q/R/Data/tools/v/h.dll", "MZ"),
+    ];
+    let pack = zip(&fresh("ver-typed-zip").join("Typed.zip"), &files);
+    let (_, mut ws) = lab("ver-typed");
+    let typed = Options {
+        kind: Some("livecpk".parse().unwrap()),
+        ..Options::default()
+    };
+    let m = import(&mut ws, &pack, typed).unwrap();
+    assert_eq!((m.root.as_str(), m.files.len()), ("P/Q/R", 2));
+}
+
+#[cfg(unix)]
+#[test]
+fn control_characters_in_a_folder_name_never_reach_a_refusal() {
+    let files = [("P/a\u{1b}[2K/x.lua", "-- text"), ("P/b/y.dll", "MZ")];
+    let pack = zip(&fresh("ver-esc-root-zip").join("Esc.zip"), &files);
+    let (_, mut ws) = lab("ver-esc-root");
+    let Err(e) = import(&mut ws, &pack, Options::default()) else {
+        panic!("expected two candidate roots");
+    };
+    assert!(matches!(e, fl_core::Error::AmbiguousRoot(_)), "{e}");
+    assert!(!e.to_string().contains(char::is_control), "{e:?}");
+}
+
+#[test]
 fn a_given_manifest_gets_no_note_and_a_long_list_of_tied_files_is_cut() {
     let names: Vec<String> = (0..12)
         .map(|i| format!("Many/modules/m{i:02}.dll"))
