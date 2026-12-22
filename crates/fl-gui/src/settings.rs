@@ -201,6 +201,10 @@ pub fn save(app: &mut App) {
 }
 
 impl Settings {
+    pub fn unsaved(&self) -> bool {
+        !changes(self).is_empty()
+    }
+
     /// The UDP port picker is taking the D-pad.
     pub fn editing(&self) -> bool {
         self.port.as_ref().is_some_and(|p| p.0.editing)

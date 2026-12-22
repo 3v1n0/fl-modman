@@ -267,6 +267,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_folder_browser_is_not_the_moment_for_a_question() {
+        let mut app = App::default();
+        assert!(app.idle());
+        app.pick.browse = Some((false, Browser::new(&std::env::temp_dir(), false)));
+        assert!(!app.idle());
+    }
+
+    #[test]
     fn games_pair_with_their_own_prefix_or_every_known_one() {
         let p = |s: &str| PathBuf::from(s);
         let games = [

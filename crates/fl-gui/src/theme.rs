@@ -133,11 +133,23 @@ pub fn saved_update_check() -> bool {
     text.is_none_or(|t| t.trim() != "off")
 }
 
-/// Keeps the start-up check choice for the next start.
 pub fn save_update_check(on: bool) {
     if let Some(f) = choice("update-check") {
         let _ = f.parent().map(std::fs::create_dir_all);
         let _ = std::fs::write(f, if on { "on" } else { "off" });
+    }
+}
+
+/// The version the player answered "Later" to: the update question is not repeated for it.
+pub fn saved_declined_update() -> Option<String> {
+    let text = std::fs::read_to_string(choice("update-declined")?).ok()?;
+    Some(text.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+pub fn save_declined_update(version: &str) {
+    if let Some(f) = choice("update-declined") {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, version);
     }
 }
 
