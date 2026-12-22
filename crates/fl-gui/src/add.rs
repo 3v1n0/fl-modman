@@ -118,40 +118,47 @@ fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
     let conflicts: Vec<String> = m.conflicts.iter().map(ToString::to_string).collect();
     let labels = ["Discard", "Keep"];
     let split = ui::Split::new(ui, &labels);
-    split.body(ui, |ui| {
-        ui::card(ui, "Preview", |ui| {
-            let (n, kind) = (m.files.len().to_string(), format!("{:?}", m.kind));
-            let known = m.release.as_ref();
-            let known = known.map(|r| format!("{} {}", r.name, r.version));
-            let known = known.iter().map(|k| ("Mod", k));
-            for (k, v) in known.chain([("Type", &kind), ("Root", &m.root), ("Files", &n)]) {
-                Row::new(k, v).show(ui, |_| {});
-            }
-            Row::new("Conflicts", conflicts.len().to_string()).show(ui, |_| {});
-            conflicts.iter().for_each(|c| ui::badge(ui, c));
-            let head =
-                |text: String, color| RichText::new(text).size(ui::BODY).strong().color(color);
-            let notice = m.notice();
-            if let Some((first, rest)) = notice.split_first() {
-                ui.label(head(format!("⚠ {first}"), ui::WARNING));
-                let (more, tied): (Vec<_>, Vec<_>) =
-                    rest.iter().partition(|n| n.ends_with(" more"));
-                tied.iter().for_each(|n| ui::badge(ui, n));
-                more.iter().for_each(|n| drop(ui.weak(n.as_str())));
-                let id = &m.id;
-                ui.weak(format!(
-                    "If the game does not start: switch {id} off in My mods, then press Apply \
-                     changes."
-                ));
-            } else if m.release.is_some() {
-                ui.label(head("✓ fl-modman knows this file".into(), ui::ON));
-            }
-            ui.weak("Enabled at the bottom of the list (it wins).");
-        });
-        ui::card(ui, "Files", |ui| {
-            m.files.iter().take(100).for_each(|f| drop(ui.weak(f)));
-        });
-    });
+    // Its own scroll position: the file browser's must not carry over.
+    let body = |ui: &mut Ui| {
+        ui.push_id("preview", |ui| {
+            split.body(ui, |ui| {
+                // First on the screen: the cards below can run past its bottom edge.
+                let head =
+                    |text: String, color| RichText::new(text).size(ui::BODY).strong().color(color);
+                let notice = m.notice();
+                if let Some((first, rest)) = notice.split_first() {
+                    ui.label(head(format!("⚠ {first}"), ui::WARNING));
+                    let (more, tied): (Vec<_>, Vec<_>) =
+                        rest.iter().partition(|n| n.ends_with(" more"));
+                    tied.iter().for_each(|n| ui::badge(ui, n));
+                    more.iter().for_each(|n| drop(ui.weak(n.as_str())));
+                    let id = &m.id;
+                    ui.weak(format!(
+                        "If the game does not start: switch {id} off in My mods, then press Apply \
+                 changes."
+                    ));
+                } else if m.release.is_some() {
+                    ui.label(head("fl-modman knows this file".into(), ui::ON));
+                }
+                ui::card(ui, "Preview", |ui| {
+                    let (n, kind) = (m.files.len().to_string(), format!("{:?}", m.kind));
+                    let known = m.release.as_ref();
+                    let known = known.map(|r| format!("{} {}", r.name, r.version));
+                    let known = known.iter().map(|k| ("Mod", k));
+                    for (k, v) in known.chain([("Type", &kind), ("Root", &m.root), ("Files", &n)]) {
+                        Row::new(k, v).show(ui, |_| {});
+                    }
+                    Row::new("Conflicts", conflicts.len().to_string()).show(ui, |_| {});
+                    conflicts.iter().for_each(|c| ui::badge(ui, c));
+                    ui.weak("Enabled at the bottom of the list (it wins).");
+                });
+                ui::card(ui, "Files", |ui| {
+                    m.files.iter().take(100).for_each(|f| drop(ui.weak(f)));
+                });
+            })
+        })
+    };
+    body(ui);
     let pressed = split.actions(ui, &mut app.nav, &labels);
     pressed.map(|i| i == 1)
 }
