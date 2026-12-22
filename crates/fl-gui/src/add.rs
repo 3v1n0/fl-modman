@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eframe::egui::Ui;
+use eframe::egui::{RichText, Ui};
 use fl_core::Error;
 use fl_core::catalog::Catalog;
 use fl_core::codec::map_teams::{MapTeams, Team};
@@ -129,7 +129,15 @@ fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
             }
             Row::new("Conflicts", conflicts.len().to_string()).show(ui, |_| {});
             conflicts.iter().for_each(|c| ui::badge(ui, c));
-            m.notice().iter().for_each(|n| ui::badge(ui, n));
+            let head =
+                |text: String, color| RichText::new(text).size(ui::BODY).strong().color(color);
+            let notice = m.notice();
+            if let Some((first, rest)) = notice.split_first() {
+                ui.label(head(format!("⚠ {first}"), ui::WARNING));
+                rest.iter().for_each(|n| ui::badge(ui, n));
+            } else if m.release.is_some() {
+                ui.label(head("✓ In the tested list".into(), ui::ON));
+            }
             ui.weak("Enabled at the bottom of the list (it wins).");
         });
         ui::card(ui, "Files", |ui| {
