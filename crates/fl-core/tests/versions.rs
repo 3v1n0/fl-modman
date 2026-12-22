@@ -83,7 +83,7 @@ fn a_known_archive_takes_manifest_root_and_type_from_the_catalog() {
     let m = import(&mut ws, &v2, known(&catalog)).unwrap();
     let r = m.release.as_ref().unwrap();
     assert_eq!(
-        (r.name.as_str(), r.version.as_str(), r.catalog.as_str()),
+        (r.name.as_str(), r.version.as_str(), r.folder.as_str()),
         ("Focus", "2.0", "focus")
     );
     assert_eq!(
@@ -166,7 +166,7 @@ fn two_releases_with_different_layouts_each_get_their_manifest() {
     let (v1, v2, catalog) = focus("ver-layouts-src");
     let (_, mut ws) = lab("ver-layouts");
     let m = import(&mut ws, &v1, known(&catalog)).unwrap();
-    assert_eq!(m.release.as_ref().unwrap().file, "mod-1.toml");
+    assert_eq!(m.release.as_ref().unwrap().manifest_file, "mod-1.toml");
     assert_eq!(m.files, ["SiderAddons/modules/Focus.ini", LUA]);
     let one = ws.manifest("focus-v1").unwrap();
     assert_eq!((one.version.as_deref(), one.put.len()), (Some("1.0"), 1));
@@ -186,7 +186,7 @@ fn two_releases_with_different_layouts_each_get_their_manifest() {
     // With the older one switched off it is added like any mod, with its own manifest.
     ws.state.disabled.insert("focus-v1".into());
     let m = import(&mut ws, &v2, known(&catalog)).unwrap();
-    assert_eq!(m.release.as_ref().unwrap().file, "mod.toml");
+    assert_eq!(m.release.as_ref().unwrap().manifest_file, "mod.toml");
     assert!(m.files.contains(&DLL.to_string()));
     let two = ws.manifest("focus-v2").unwrap();
     assert_eq!((two.version.as_deref(), two.put.len()), (Some("2.0"), 2));
@@ -310,6 +310,14 @@ fn a_bad_release_entry_is_refused_when_the_catalog_loads() {
             "type takes a single root",
         ),
         (good.replace("archive", "url"), "unknown field `url`"),
+        (
+            good.replace("\"1.0\"", "\"1.0\\u001b[2K\""),
+            "version \"1.0\\u{1b}[2K\" has a control character",
+        ),
+        (
+            good.replace("Focus_v1.zip", "Focus\\nv1.zip"),
+            "archive \"Focus\\nv1.zip\" has a control character",
+        ),
     ];
     for (releases, why) in cases {
         let dir = fresh("ver-bad-catalog");
@@ -333,4 +341,45 @@ fn a_bad_release_entry_is_refused_when_the_catalog_loads() {
     }
     let err = Catalog::load(&dir).err().unwrap().to_string();
     assert!(err.contains("catalog/a is also named \"Focus\""), "{err}");
+    // A name is shown too; and a file name in another letter case is not skipped in silence.
+    let dir = fresh("ver-bad-catalog");
+    let bell = MOD_1.replace("Focus\"", "Fo\\u0007cus\"");
+    write_files(
+        &dir.join("bad"),
+        &[("releases.toml", good.as_str()), ("mod.toml", &bell)],
+    );
+    let err = Catalog::load(&dir).err().unwrap().to_string();
+    assert!(err.contains("has a control character"), "{err}");
+    let dir = fresh("ver-bad-catalog");
+    write_files(
+        &dir.join("bad"),
+        &[("Releases.toml", good.as_str()), ("mod.toml", MOD_1)],
+    );
+    let err = Catalog::load(&dir).err().unwrap().to_string();
+    assert!(err.contains("the file name must be lowercase"), "{err}");
+    let err = Catalog::load(&dir.join("missing")).err().unwrap();
+    assert!(err.to_string().contains("missing"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_in_the_catalog_is_refused() {
+    use std::os::unix::fs::symlink;
+    let (v1, _, _) = focus("ver-link-src");
+    let good = release("1.0", &v1, "mod.toml");
+    let secret = fresh("ver-link-secret").join("secret.toml");
+    fs::write(&secret, "name = \"not for the binary\"\n").unwrap();
+    // A linked file beside the releases, and a linked folder.
+    let dir = fresh("ver-link-file");
+    write_files(
+        &dir.join("bad"),
+        &[("releases.toml", good.as_str()), ("mod.toml", MOD_1)],
+    );
+    symlink(&secret, dir.join("bad/extra.toml")).unwrap();
+    let other = fresh("ver-link-folder");
+    symlink(dir.join("bad"), other.join("linked")).unwrap();
+    for catalog in [dir, other] {
+        let err = Catalog::load(&catalog).err().unwrap().to_string();
+        assert!(err.contains("the catalog takes no symbolic links"), "{err}");
+    }
 }

@@ -182,7 +182,7 @@ fn run(cli: Cli) -> Result<()> {
             // FL_MODMAN_CATALOG: a catalog folder to use instead of the built-in one.
             let catalog = match std::env::var_os("FL_MODMAN_CATALOG") {
                 Some(dir) => Catalog::load(Path::new(&dir))?,
-                None => Catalog::builtin(),
+                None => Catalog::builtin()?,
             };
             let opt = Options {
                 kind,

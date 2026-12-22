@@ -62,7 +62,11 @@ fn every_catalog_manifest_loads() {
             pkgs.insert(id, pkg);
         }
     }
-    assert_eq!(folders, 24, "catalog size: {:?}", pkgs.keys());
+    assert_eq!(folders, 26, "catalog size: {:?}", pkgs.keys());
+    // Folders renamed after a release keep their `mod.toml`: published commands name it.
+    for old in ["cloth-fx-1-1-rc", "offside-var-1-0-rc"] {
+        assert!(pkgs.contains_key(old), "catalog/{old}/mod.toml is gone");
+    }
     // All of them enabled at once still build on the synthetic FL27 tree (conflicts are reported).
     let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/fl27-game");
     let base = Snapshot::scan(&game, &target).unwrap();
@@ -76,19 +80,19 @@ fn the_built_in_catalog_is_the_catalog_folder() {
     let rows = |c: &Catalog| -> Vec<_> {
         let row = |r: &fl_core::catalog::Release| {
             let kind = r.kind.map(|k| k.describe());
-            let (id, sha) = (r.catalog.clone(), r.sha256.clone());
+            let (id, sha) = (r.folder.clone(), r.sha256.clone());
             (
                 id,
                 r.version.clone(),
                 sha,
                 r.roots.clone(),
                 kind,
-                r.manifest.clone(),
+                r.manifest_toml.clone(),
             )
         };
         c.releases.iter().map(row).collect()
     };
-    assert_eq!(rows(&Catalog::builtin()), rows(&disk));
+    assert_eq!(rows(&Catalog::builtin().unwrap()), rows(&disk));
     let known = "0695ab2d29646e5aecf98cedb2331d5bfea8307281856f814df8a8232e5d25d4";
     let r = disk.recognise(known).unwrap();
     assert_eq!(
@@ -96,19 +100,18 @@ fn the_built_in_catalog_is_the_catalog_folder() {
         ("Match Focus", "2.1.17")
     );
     assert!(
-        r.manifest.contains("version = \"2.1.17\""),
+        r.manifest_toml.contains("version = \"2.1.17\""),
         "{}",
-        r.manifest
+        r.manifest_toml
     );
     assert!(disk.recognise(&"0".repeat(64)).is_none());
     // Every release of one catalog mod has a file name of its own.
     for (i, a) in disk.releases.iter().enumerate() {
-        let twin =
-            |b: &&fl_core::catalog::Release| b.catalog == a.catalog && b.archive == a.archive;
+        let twin = |b: &&fl_core::catalog::Release| b.folder == a.folder && b.archive == a.archive;
         assert!(
             disk.releases[i + 1..].iter().find(twin).is_none(),
             "{}: {} twice",
-            a.catalog,
+            a.folder,
             a.archive
         );
     }

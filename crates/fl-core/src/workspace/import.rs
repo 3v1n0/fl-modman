@@ -354,7 +354,7 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let (kind, base) = (found[0], &base);
     let given = match (opt.manifest, known) {
         (Some(m), _) => Some(fs::read_to_string(m).map_err(io(m))?),
-        (None, r) => r.map(|r| r.manifest.clone()),
+        (None, r) => r.map(|r| r.manifest_toml.clone()),
     };
     let toml = match (given, team) {
         (Some(_), Some(_)) => {

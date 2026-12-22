@@ -11,8 +11,10 @@ fl-modman import <downloaded archive> --manifest catalog/<id>/mod.toml
 ```
 
 A folder with a `releases.toml` ([Releases](#releases)) lists the mod's versions. An archive whose SHA-256 is in it
-needs no flags: `fl-modman import <downloaded archive>` says `recognised: <name> <version> (catalog)` and uses the
-right manifest, root and type. These folders are compiled into the binary, so this works without the repository.
+needs no flags: `fl-modman import <downloaded archive>` says `This is <name> <version>: fl-modman knows this file.`
+and uses the right manifest, root and type. These folders are compiled into the binary, so this works without the
+repository. `cloth-fx-1-1-rc` and `offside-var-1-0-rc` are the former names of `cloth-fx` and `offside-var`: they keep
+their `mod.toml` so the `--manifest` commands published with those paths still work.
 
 FL27 column:
 
@@ -59,7 +61,7 @@ archive the author published:
 
 ```toml
 [[release]]
-version = "2.1.17"                          # written into the imported mod.toml; `fl-modman list` shows it
+version = "2.1.17"                          # written into the imported mod.toml; `fl-modman list --versions` shows it
 archive = "MatchFocus_v2.1.17.zip"          # the file name as downloaded, for people (never a link)
 sha256 = "0695ab2d…"                        # sha256sum <archive>: 64 lowercase hex digits; this is what is recognised
 root = ["MatchFocus_v2.1.17/SiderAddons"]   # optional: the --root value(s); without it the root is detected
@@ -70,7 +72,10 @@ manifest = "mod.toml"                       # optional: the manifest file in thi
 To add a release:
 
 1. `sha256sum <archive>` and add a `[[release]]` with it. The same archive under another file name is the same
-   release; two different files of one version (the author repacked it) are two entries.
+   release; two different files of one version (the author repacked it) are two entries. Before merging an entry
+   someone else sent, the maintainer downloads the archive from the author's own page and runs `sha256sum` on it:
+   the hash in the entry must be that one. A hash only the contributor has seen is not merged, because fl-modman
+   would present a repacked archive as the author's release.
 2. Same layout as an existing release: name the same `manifest`. The wrapper folder usually carries the version, so
    put it in `root` and keep the manifest's `from` paths free of it. A release may leave `sha256` out until someone
    has the archive: it documents the root and type, and is not recognised.
@@ -80,8 +85,9 @@ To add a release:
 4. Every manifest of the folder has the same `name`, and no other catalog folder uses it: an installed mod is known
    to come from this catalog mod by that name. Leave `version` out of a manifest: the release sets it.
 5. `cargo test -p fl-core --test catalog` checks every entry (hash format, a hash listed once, the manifest file
-   exists and loads, type, roots, names). To try a release without rebuilding:
-   `FL_MODMAN_CATALOG=catalog fl-modman import <archive>`.
+   exists and loads, type, roots, names, no control characters in a version, name or archive name). The build
+   refuses a symbolic link in `catalog/`. To try a release without rebuilding:
+   `FL_MODMAN_CATALOG=catalog fl-modman import <archive>` (it says which catalog it used).
 
 When the new version must replace files the old one placed elsewhere (old ReShade files next to the exe, say),
 nothing extra is needed: the old version is its own mod, and switching it off removes exactly what it placed.

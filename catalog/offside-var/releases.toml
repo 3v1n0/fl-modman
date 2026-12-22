@@ -1,5 +1,4 @@
-# Fields: catalog/README.md, "Releases". No sha256 yet: this archive is not recognised until
-# its hash is added (sha256sum FL27_Pes21_Offside_VAR_1.0-rc.zip).
+# Fields: catalog/README.md, "Releases". No sha256 yet, so this archive is not recognised.
 [[release]]
 version = "1.0-rc"
 archive = "FL27_Pes21_Offside_VAR_1.0-rc.zip"

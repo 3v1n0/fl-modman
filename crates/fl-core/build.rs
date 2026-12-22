@@ -1,30 +1,21 @@
 //! Embeds the `.toml` files of every `catalog/<id>/` that has a `releases.toml` (docs/engine.md).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::{env, fs};
 
-fn sorted(dir: &Path) -> Vec<PathBuf> {
-    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
-    let mut paths: Vec<PathBuf> = entries.map(|e| e.path()).collect();
-    paths.sort();
-    paths
-}
+#[path = "src/catalog/files.rs"]
+mod files;
 
 fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let catalog = root.join("../../catalog");
     println!("cargo:rerun-if-changed={}", catalog.display());
-    let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
+    let folders = files::release_folders(&catalog).unwrap_or_else(|e| panic!("catalog: {e}"));
     let mut out = String::from("static BUILTIN: &[(&str, &[(&str, &str)])] = &[\n");
-    for dir in sorted(&catalog) {
-        if !dir.join("releases.toml").is_file() {
-            continue;
-        }
-        out += &format!("    ({:?}, &[\n", name(&dir));
-        for file in sorted(&dir) {
-            if file.extension().is_some_and(|x| x == "toml") {
-                out += &format!("        ({:?}, include_str!({file:?})),\n", name(&file));
-            }
+    for (id, files) in folders {
+        out += &format!("    ({id:?}, &[\n");
+        for (name, path) in files {
+            out += &format!("        ({name:?}, include_str!({path:?})),\n");
         }
         out += "    ]),\n";
     }
