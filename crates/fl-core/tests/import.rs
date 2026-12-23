@@ -329,40 +329,132 @@ fn a_module_takes_the_content_folder_beside_it() {
     );
 }
 
+/// The error of importing `files` as a folder named `name`, with no options.
+fn refused(name: &str, files: &[(&str, &str)]) -> String {
+    let (_, mut ws) = lab(&format!("imp-{name}"));
+    let src = fresh(&format!("imp-{name}-src")).join(name);
+    write_files(&src, files);
+    let err = import(&mut ws, &src, Options::default()).err();
+    assert!(ws.state.mods.is_empty(), "{name} was imported");
+    err.unwrap().to_string()
+}
+
 #[test]
-fn a_layout_with_something_else_beside_it_still_asks() {
-    let (_, mut ws) = lab("imp-layout-extra");
-    let src = fresh("imp-layout-extra-src").join("Pack");
-    // Two languages, each a layout: the player picks; a stray folder beside a layout: too.
+fn two_layouts_in_one_archive_still_ask() {
+    let files = [
+        ("EN/livecpk/Menu/common/a.dds", "a"),
+        ("EN/modules/menu.lua", "return {}"),
+        ("FR/livecpk/Menu/common/a.dds", "a"),
+        ("FR/modules/menu.lua", "return {}"),
+    ];
+    let err = refused("two-layouts", &files);
+    assert!(err.contains("cannot tell the mod root"), "{err}");
+}
+
+#[test]
+fn a_layout_with_other_content_beside_it_still_asks() {
+    let files = [
+        ("livecpk/Menu/common/a.dds", "a"),
+        ("modules/menu.lua", "return {}"),
+        ("extras/tool.bin", "x"),
+    ];
+    let err = refused("layout-extra", &files);
+    assert!(err.contains("cannot tell the mod root"), "{err}");
+}
+
+#[test]
+fn a_layout_part_of_the_wrong_kind_still_asks() {
+    let asks = |name: &str, files: &[(&str, &str)]| {
+        let err = refused(name, files);
+        let asked = err.contains("cannot tell the mod root") || err.contains("would leave out");
+        assert!(asked, "{name}: {err}");
+    };
+    // A program file where a module or a livecpk folder belongs would go to the game folder.
+    let cpk = ("livecpk/A/common/x.dds", "a");
+    asks("kind-dll-module", &[cpk, ("modules/hook.dll", "x")]);
+    let lua = ("modules/m.lua", "return {}");
+    asks("kind-dll-cpk", &[cpk, ("livecpk/gfx/dxgi.dll", "x"), lua]);
+    // A stadium needs its team, so it is never taken as plain content.
+    asks(
+        "kind-stadium",
+        &[lua, ("content/stadiums/Nou/common/a.bin", "x")],
+    );
+    // A livecpk folder named like a layout folder would mix with it in the package.
+    asks("kind-named", &[("livecpk/modules/common/x.dds", "a"), lua]);
+    // Livecpk folders alone may be variants of one mod.
+    let variants = [
+        ("livecpk/2K/common/x.dds", "a"),
+        ("livecpk/4K/common/x.dds", "a"),
+    ];
+    asks("kind-variants", &variants);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_layout_with_two_spellings_or_a_linked_folder_still_asks() {
+    let lua = ("modules/m.lua", "return {}");
+    let files = [lua, ("Content/k/a.bin", "a"), ("content/k/b.bin", "b")];
+    let err = refused("layout-spellings", &files);
+    assert!(err.contains("would leave out"), "{err}");
+    let (_, mut ws) = lab("imp-layout-link");
+    let root = fresh("imp-layout-link-src");
     write_files(
-        &src,
-        &[
-            ("EN/livecpk/Menu/common/a.dds", "a"),
-            ("EN/modules/menu.lua", "return {}"),
-            ("FR/livecpk/Menu/common/a.dds", "a"),
-            ("FR/modules/menu.lua", "return {}"),
-        ],
+        &root,
+        &[("Mod/modules/m.lua", "return {}"), ("out/secret.key", "s")],
     );
-    let err = import(&mut ws, &src, Options::default()).err().unwrap();
-    assert!(
-        err.to_string().contains("cannot tell the mod root"),
-        "{err}"
+    std::os::unix::fs::symlink(root.join("out"), root.join("Mod/content")).unwrap();
+    let err = import(&mut ws, &root.join("Mod"), Options::default()).err();
+    assert!(err.is_some() && ws.state.mods.is_empty(), "{err:?}");
+}
+
+#[test]
+fn a_layout_that_does_not_build_falls_back_to_what_import_did_before() {
+    // One candidate: it is imported alone, as before the layout rule.
+    let (_, mut ws) = lab("imp-layout-fallback");
+    let src = fresh("imp-layout-fallback-src").join("Map");
+    let files = [
+        ("modules/k.lua", "return {}"),
+        ("content/stadiums/map_teams.txt", ""),
+    ];
+    write_files(&src, &files);
+    let m = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!((m.root.as_str(), m.files.len()), ("modules", 1));
+    // Several candidates: the question, not the build error.
+    let files = [
+        ("livecpk/A/common/x.dds", "a"),
+        ("modules/k.lua", "return {}"),
+        ("content/stadiums/map_teams.txt", ""),
+    ];
+    let err = refused("layout-fallback-ask", &files);
+    assert!(err.contains("cannot tell the mod root"), "{err}");
+}
+
+#[test]
+fn content_of_a_layout_keeps_its_top_level_text_and_pictures() {
+    let (_, mut ws) = lab("imp-layout-raw");
+    let src = fresh("imp-layout-raw-src").join("Maps");
+    let files = [
+        ("modules/m.lua", "return {}"),
+        ("content/map.txt", "m"),
+        ("content/logo.png", "p"),
+    ];
+    write_files(&src, &files);
+    let m = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/content/logo.png",
+            "SiderAddons/content/map.txt",
+            "SiderAddons/modules/m.lua",
+        ]
     );
-    let src = fresh("imp-layout-extra2-src").join("Pack2");
-    write_files(
-        &src,
-        &[
-            ("livecpk/Menu/common/a.dds", "a"),
-            ("modules/menu.lua", "return {}"),
-            ("extras/tool.bin", "x"),
-        ],
-    );
-    let err = import(&mut ws, &src, Options::default()).err().unwrap();
-    assert!(
-        err.to_string().contains("cannot tell the mod root"),
-        "{err}"
-    );
-    assert!(ws.state.mods.is_empty());
+}
+
+#[test]
+fn a_video_is_a_tutorial_only_beside_the_mod_root() {
+    let files = [("Red/common/x.dds", "a"), ("Vid/common/y.mp4", "v")];
+    let err = refused("video-payload", &files);
+    assert!(err.contains("cannot tell the mod root"), "{err}");
 }
 
 /// A RAR5 archive of `files`, written at test time (no third-party archives in the repo).

@@ -130,9 +130,6 @@ fn listing<'a>(dir: &Path, base: &'a Snapshot, t: &'a Target) -> Result<Listing<
     })
 }
 
-/// Descends single wrapper folders until a level classifies; else searches for candidates: one
-/// is the root, several are ambiguous. With none, a given `kind` takes the folder the wrappers led
-/// to; else it is an error that lists what that folder holds.
 /// How many folders below the start the search for mod roots goes.
 const SEARCH_DEPTH: usize = 4;
 
@@ -142,34 +139,40 @@ type Parts = Vec<(PathBuf, Option<Kind>)>;
 /// The roots of an import.
 struct Roots {
     dirs: Parts,
-    /// The question import asks if the layout it took instead does not load.
-    ask: Option<Error>,
+    /// What import does if the Sider layout it guessed does not build: one root, or a refusal.
+    fallback: Option<Result<PathBuf>>,
 }
 
 impl Roots {
     fn one(dir: PathBuf) -> Self {
         let dirs = vec![(dir, None)];
-        Self { dirs, ask: None }
+        Self {
+            dirs,
+            fallback: None,
+        }
     }
 }
 
 /// The folder names of a Sider layout.
 const LAYOUT: [&str; 3] = ["modules", "livecpk", "content"];
 
+/// The folder `root` is a layout part of: the path above its `modules`, `livecpk` or `content`.
+fn layout_parent(root: &str) -> Option<String> {
+    let parts: Vec<&str> = root.split('/').collect();
+    let named = |p: &&str| LAYOUT.iter().any(|l| l.eq_ignore_ascii_case(p));
+    let i = parts.iter().position(named)?;
+    let fits = match parts[i].to_ascii_lowercase().as_str() {
+        "modules" => i + 1 == parts.len(),
+        "livecpk" => i + 2 == parts.len(),
+        // content/ is taken whole, so a candidate inside it is fine.
+        _ => true,
+    };
+    fits.then(|| parts[..i].join("/"))
+}
+
 /// The parts of the Sider layout the candidates `found` make, if they are all its folder holds.
 fn sider_layout(top: &Path, found: &[(String, Kind)]) -> Result<Option<Parts>> {
-    let parent = |root: &str| {
-        let parts: Vec<&str> = root.split('/').collect();
-        let named = |p: &&str| LAYOUT.iter().any(|l| l.eq_ignore_ascii_case(p));
-        let i = parts.iter().position(named)?;
-        let fits = match parts[i].to_ascii_lowercase().as_str() {
-            "modules" => i + 1 == parts.len(),
-            "livecpk" => i + 2 == parts.len(),
-            _ => true,
-        };
-        fits.then(|| parts[..i].join("/"))
-    };
-    let mut parents = found.iter().map(|(r, _)| parent(r));
+    let mut parents = found.iter().map(|(r, _)| layout_parent(r));
     let Some(Some(p)) = parents.next() else {
         return Ok(None);
     };
@@ -177,40 +180,58 @@ fn sider_layout(top: &Path, found: &[(String, Kind)]) -> Result<Option<Parts>> {
     {
         return Ok(None);
     }
-    let dir = if p.is_empty() {
-        top.to_path_buf()
-    } else {
-        top.join(&p)
-    };
-    let is_root = |d: &Path| found.iter().any(|(r, _)| top.join(r) == d);
-    let (mut cpk, mut module, mut content) = (Vec::new(), None, None);
+    let dir = top.join(&p);
+    let kinds: BTreeMap<PathBuf, Kind> = found.iter().map(|(r, k)| (top.join(r), *k)).collect();
+    let part = |d: &Path, want: &str| kinds.get(d).filter(|k| k.describe() == want).copied();
+    let real_dir = |d: &Path| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir());
+    let (mut parts, mut module, mut content) = (Vec::new(), None, None);
+    let mut seen = BTreeSet::new();
     for e in sorted(&dir)? {
-        let name = e
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_ascii_lowercase();
+        let name = file_name(&e).to_ascii_lowercase();
+        // Two spellings of one layout folder would overwrite each other.
+        if LAYOUT.contains(&name.as_str()) && !seen.insert(name.clone()) {
+            return Ok(None);
+        }
         match name.as_str() {
-            "modules" if is_root(&e) => module = Some((e, None)),
-            "content" if e.is_dir() && !payload(&e)?.is_empty() => {
+            "modules" => match part(&e, "Lua") {
+                Some(k) => module = Some((e, Some(k))),
+                None => return Ok(None),
+            },
+            "content" if real_dir(&e) && !payload(&e, true)?.is_empty() => {
+                let stadium =
+                    |(d, k): (&PathBuf, &Kind)| d.starts_with(&e) && k.describe() == "Stadium";
+                if kinds.iter().any(stadium) {
+                    return Ok(None);
+                }
                 content = Some((e, Some(kinds::CONTENT)));
             }
-            "livecpk" if e.is_dir() => {
+            "livecpk" if real_dir(&e) => {
                 for c in sorted(&e)? {
-                    match (is_root(&c), is_doc(&c)?) {
-                        (true, _) => cpk.push((c, None)),
-                        (false, true) => {}
-                        (false, false) => return Ok(None),
+                    let taken = LAYOUT.contains(&file_name(&c).to_ascii_lowercase().as_str());
+                    match (part(&c, "Livecpk"), is_doc(&c)?) {
+                        (Some(k), _) if !taken => parts.push((c, Some(k))),
+                        (None, true) => {}
+                        _ => return Ok(None),
                     }
                 }
             }
-            _ if name == "__macosx" || is_doc(&e)? => {}
+            _ if name == "__macosx" || beside(&e)? => {}
             _ => return Ok(None),
         }
     }
-    cpk.extend(module);
-    cpk.extend(content);
-    Ok((cpk.len() > 1).then_some(cpk))
+    // Livecpk folders alone may be variants: the player picks. Livecpk first: it names the kind.
+    let others = module.is_some() || content.is_some();
+    parts.extend(module);
+    parts.extend(content);
+    Ok((others && parts.len() > 1).then_some(parts))
+}
+
+/// The name of the last part of `p`.
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The entries of `dir`, sorted.
@@ -223,6 +244,7 @@ fn sorted(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
+/// Finds the mod root, or the parts of one Sider layout.
 fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Result<Roots> {
     let (mut dir, mut wrappers) = (top.to_path_buf(), 0);
     loop {
@@ -267,7 +289,7 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
     };
     // One candidate is the root when everything beside it on the way down is documentation or
     // media (a screenshots folder, an install guide); else importing it would drop content.
-    let one = if let [(root, _)] = found.as_slice() {
+    let single = if let [(root, _)] = found.as_slice() {
         let left = left_out(top, root)?;
         match left.is_empty() {
             true => Ok(top.join(root)),
@@ -284,18 +306,27 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
     match layout {
         Some(dirs) => Ok(Roots {
             dirs,
-            ask: one.err(),
+            fallback: Some(single),
         }),
-        None => one.map(Roots::one),
+        None => single.map(Roots::one),
     }
 }
 
 /// Readme, licence, changelog and guide files, images, and the mod's own install scripts
 /// (fl-modman does their job): what a mod ships but does not need.
-const DOCS: [&str; 24] = [
+const DOCS: [&str; 19] = [
     "txt", "md", "pdf", "doc", "docx", "rtf", "html", "htm", "url", "png", "jpg", "jpeg", "gif",
-    "bmp", "webp", "bat", "cmd", "ps1", "sh", "mp4", "mkv", "avi", "mov", "webm",
+    "bmp", "webp", "bat", "cmd", "ps1", "sh",
 ];
+
+/// Video files: a tutorial when one lies beside a mod root, payload anywhere else.
+const VIDEO: [&str; 5] = ["mp4", "mkv", "avi", "mov", "webm"];
+
+/// Whether `p`, beside a mod root, is documentation, media or a tutorial video.
+fn beside(p: &Path) -> Result<bool> {
+    let video = p.is_file() && VIDEO.contains(&ext(&file_name(p)).as_str());
+    Ok(video || is_doc(p)?)
+}
 
 /// Whether `p` is a documentation or media file, or a folder holding only such files.
 fn is_doc(p: &Path) -> Result<bool> {
@@ -323,7 +354,7 @@ fn left_out(top: &Path, root: &str) -> Result<Vec<String>> {
         for e in fs::read_dir(&dir).map_err(io(&dir))? {
             let e = e.map_err(io(&dir))?;
             let name = e.file_name();
-            if name == part || name == "__MACOSX" || is_doc(&e.path())? {
+            if name == part || name == "__MACOSX" || beside(&e.path())? {
                 continue;
             }
             out.push(rel(top, &e.path()) + if e.path().is_dir() { "/" } else { "" });
@@ -368,10 +399,10 @@ fn rel(top: &Path, dir: &Path) -> String {
 
 /// The payload files under `dir` (readme and image files at its top and `__MACOSX` left out);
 /// a link or special file is an error.
-fn payload(dir: &Path) -> Result<Vec<String>> {
+fn payload(dir: &Path, all: bool) -> Result<Vec<String>> {
     let mut files = Vec::new();
     let mut add = |rel: &str, _: &Path, _: &fs::Metadata| {
-        let junk = !rel.contains('/') && JUNK.contains(&ext(rel).as_str());
+        let junk = !all && !rel.contains('/') && JUNK.contains(&ext(rel).as_str());
         if !junk && !rel.starts_with("__MACOSX/") {
             files.push(rel.to_string());
         }
@@ -554,32 +585,29 @@ struct Source<'a> {
     known: Option<&'a Release>,
 }
 
-/// Builds the mod's package in `out` (payload, `mod.toml`, index); its roots and first kind.
+/// Builds the package of `roots` in `out` (payload, `mod.toml`, index); the roots and first kind.
 fn stage(
     ws: &Workspace,
     base: &Snapshot,
     src: &Source,
     out: &Path,
     opt: &Options,
-) -> Result<(Vec<PathBuf>, Kind, Option<Error>)> {
+    roots: Parts,
+) -> Result<(Vec<PathBuf>, Kind)> {
     let (top, stem) = (src.top, src.stem);
-    let roots = match opt.roots {
-        [] => find_root(top, base, &ws.t, opt.kind)?,
-        roots => Roots {
-            dirs: roots
-                .iter()
-                .map(|r| paths::normalize(r).map(|r| (top.join(r), None)))
-                .collect::<Result<Vec<_>>>()?,
-            ask: None,
-        },
-    };
-    let placed: Vec<Option<Kind>> = roots.dirs.iter().map(|d| d.1).collect();
-    let dirs: Vec<PathBuf> = roots.dirs.into_iter().map(|d| d.0).collect();
+    let placed: Vec<Option<Kind>> = roots.iter().map(|d| d.1).collect();
+    let dirs: Vec<PathBuf> = roots.into_iter().map(|d| d.0).collect();
     if dirs.len() > 1 && opt.kind.is_some() {
         return Err(input("--type takes a single --root"));
     }
-    for (i, a) in dirs.iter().enumerate() {
-        if let Some(b) = dirs[i + 1..]
+    // Found roots never overlap; given ones are few.
+    let given = if opt.roots.is_empty() {
+        &[][..]
+    } else {
+        &dirs[..]
+    };
+    for (i, a) in given.iter().enumerate() {
+        if let Some(b) = given[i + 1..]
             .iter()
             .find(|b| a.starts_with(b) || b.starts_with(a))
         {
@@ -597,7 +625,7 @@ fn stage(
         let kind = kind.ok_or_else(|| input("cannot tell the mod type; pass --type"))?;
         let name = dir.file_name().filter(|_| dir != top);
         let name = name.map_or(stem.to_string(), |n| n.to_string_lossy().into_owned());
-        let files = payload(dir)?;
+        let files = payload(dir, placed.is_some_and(|k| k.describe() == "Content"))?;
         let (name, files) = (name.as_str(), files.as_slice());
         let c = kind.contribute(&Root {
             name,
@@ -653,7 +681,7 @@ fn stage(
     }
     fs::write(out.join(FILE_NAME), toml).map_err(io(out))?;
     write_index(out)?;
-    Ok((dirs, kind, roots.ask))
+    Ok((dirs, kind))
 }
 
 /// Imports an archive or folder as `mods/<id>/` (id from its name) and enables it at the
@@ -703,16 +731,34 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         stem: &stem,
         known: known.as_ref(),
     };
-    let (dirs, kind, ask) = stage(ws, base, &source, &out, &opt)?;
+    let roots = match opt.roots {
+        [] => find_root(&top, base, &ws.t, opt.kind)?,
+        roots => Roots {
+            dirs: roots
+                .iter()
+                .map(|r| paths::normalize(r).map(|r| (top.join(r), None)))
+                .collect::<Result<Vec<_>>>()?,
+            fallback: None,
+        },
+    };
+    let package = |roots: Parts| {
+        let _ = fs::remove_dir_all(&out);
+        let (dirs, kind) = stage(ws, base, &source, &out, &opt, roots)?;
+        let pkg = Package::load(&out, &ws.t).map_err(|e| {
+            match opt.manifest.is_some() || known.is_some() {
+                // A given manifest's `from` paths follow the staged layout: name it.
+                true => input(format!("{e}; the package holds: {}", top_entries(&out))),
+                false => e,
+            }
+        })?;
+        Ok((dirs, kind, pkg))
+    };
+    let (dirs, kind, pkg) = match (package(roots.dirs), roots.fallback) {
+        (Err(_), Some(Ok(dir))) => package(vec![(dir, None)]),
+        (Err(_), Some(Err(refusal))) => Err(refusal),
+        (built, _) => built,
+    }?;
     let mut pkgs = ws.packages()?;
-    let pkg = Package::load(&out, &ws.t).map_err(|e| {
-        match (opt.manifest.is_some() || known.is_some(), ask) {
-            // A given manifest's `from` paths follow the staged layout: name it.
-            (true, _) => input(format!("{e}; the package holds: {}", top_entries(&out))),
-            (false, Some(ask)) => ask,
-            (false, None) => e,
-        }
-    })?;
     pkgs.insert(id.clone(), pkg);
     if ws.t.case_insensitive {
         fold_case(&mut pkgs, &base.files);

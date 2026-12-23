@@ -79,7 +79,7 @@ installed (base)" card opens with A, one row per item).
    (row "Mod": name and version); a version that is already installed, or another version of a mod that is on,
    stays in the browser with the reason on the banner (switch the old one off in My mods, then add the file again). Keep stays on Add mod in the same folder with "Added <id>."; the picker's folder is kept for the next start
    in `$XDG_CONFIG_HOME/fl-modman/add-folder` (`%APPDATA%` on Windows), Downloads or home when it is gone. The parts of a Sider layout (`livecpk/<name>/`, `modules/`, `content/` in one folder) import together without a question. Other ambiguous roots are picked from a list; when none holds
-   another and they are of different kinds (a livecpk folder and a Lua module) or each has its own folder name (a pack of balls or kits), "Both (one mod)" or "All (one mod)" comes first and imports them together, and for variants the player picks one; a stadium asks its team from a list by name
+   another and they are of different kinds (a livecpk folder and a Lua module) or are livecpk folders with distinct names (a pack of balls or kits), "Both (one mod)" or "All (one mod)" comes first and imports them together, and for variants the player picks one; a stadium asks its team from a list by name
    ("Inter (119) - Giuseppe Meazza", from the comments of the base `map_teams.txt` rows, sorted by name), or "Type a
    team id" for the numeric picker.
 4. **History**: generations newest first (note, age, mods); A on a row or "Go back to this" (the last focused
