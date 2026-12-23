@@ -17,7 +17,12 @@ pub struct Listing<'a> {
     pub dirs: Vec<String>,
     pub base: &'a Snapshot,
     pub t: &'a Target,
+    /// The folder names inside a path below the root (`Asset/model/bg`), whatever its case.
+    pub below: Below<'a>,
 }
+
+/// Lists the folder names inside a path below a candidate root.
+pub type Below<'a> = Box<dyn Fn(&str) -> Vec<String> + 'a>;
 
 /// The mod root being imported.
 pub struct Root<'a> {
@@ -62,6 +67,7 @@ macro_rules! registry {
 registry!(
     livecpk::Livecpk,
     lua::Lua,
+    face::Face,
     stadium::Stadium,
     download::Download,
     loose::Loose

@@ -1219,3 +1219,137 @@ fn a_lone_candidate_beside_the_mods_own_installer_scripts_is_imported() {
     assert_eq!(m.root, "Fp/SiderAddons/modules");
     assert_eq!(m.files, ["SiderAddons/modules/fp.lua"]);
 }
+
+/// Imports `files` as a folder and returns the kind, the puts and the `cpk.root` values.
+fn laid_out(name: &str, files: &[(&str, &str)]) -> (String, Vec<(String, String)>, Vec<String>) {
+    let (_, mut ws) = lab(name);
+    let src = fresh(&format!("{name}-src")).join("m");
+    write_files(&src, files);
+    let done = import_dir(&mut ws, &src, None);
+    let m = ws.packages().unwrap()[&done.id].manifest.clone();
+    let puts = m.put.into_iter().map(|p| (p.from, p.to)).collect();
+    (done.kind.describe().to_string(), puts, m.cpk_root)
+}
+
+const FACES: &str = "@livecpk/Faces/Asset/model/character/face/real/";
+
+#[test]
+fn a_face_folder_named_by_a_player_id_goes_to_the_faces_livecpk() {
+    let files = [
+        ("Zion Suzuki/135615/#Win/face.fpk", "f"),
+        ("Zion Suzuki/135615/sourceimages/#windx11/skin.ftex", "t"),
+        ("Zion Suzuki/preview.jpg", ""),
+    ];
+    let (kind, puts, roots) = laid_out("imp-face", &files);
+    assert_eq!(kind, "Faces");
+    assert_eq!(puts, [("faces/".to_string(), FACES.to_string())]);
+    assert_eq!(roots, [r".\livecpk\Faces"]);
+}
+
+#[test]
+fn faces_in_several_folders_import_as_one_mod() {
+    let files = [
+        ("Pack/Player One/101/#Win/face.fpk", "a"),
+        ("Pack/Player Two/202/#Win/face.fpk", "b"),
+    ];
+    let (kind, puts, roots) = laid_out("imp-face-pack", &files);
+    assert_eq!(kind, "Faces");
+    assert_eq!(puts, [("faces/".to_string(), FACES.to_string())]);
+    assert_eq!(roots, [r".\livecpk\Faces"]);
+}
+
+#[test]
+fn numbered_folders_without_a_face_inside_are_no_faces() {
+    let err = refused("imp-face-not", &[("Stuff/2024/notes.bin", "x")]);
+    assert!(err.contains("no mod content recognised"), "{err}");
+}
+
+#[test]
+fn a_stadium_built_for_one_slot_asks_for_its_team_without_an_addon_folder() {
+    let (_, mut ws) = lab("imp-st-bare");
+    let src = fresh("imp-st-bare-src").join("s");
+    let files = [
+        ("Practice Arena/Asset/model/bg/st009/scenes/a.fmdl", "m"),
+        ("Practice Arena/common/bg/model/bg/tv/a.ftex", "t"),
+    ];
+    write_files(&src, &files);
+    let err = import(&mut ws, &src, Options::default()).err().unwrap();
+    assert!(matches!(err, fl_core::Error::NeedsTeam(_)), "{err}");
+    let done = import_dir(&mut ws, &src, Some("103"));
+    assert_eq!(done.kind.describe(), "Stadium");
+    let rows = &ws.packages().unwrap()[&done.id].manifest.map_teams;
+    assert_eq!(rows, &["103, 009, Practice Arena, Practice Arena"]);
+}
+
+#[test]
+fn a_livecpk_with_several_stadium_slots_stays_a_livecpk() {
+    let files = [
+        ("Arena Pack/Asset/model/bg/st009/a.fmdl", "m"),
+        ("Arena Pack/Asset/model/bg/st031/a.fmdl", "m"),
+    ];
+    assert_eq!(laid_out("imp-st-pack", &files).0, "Livecpk");
+}
+
+/// A zip at `path` with `files` (name, bytes).
+fn zip_of(path: &Path, files: &[(&str, Vec<u8>)]) {
+    let mut z = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    for (name, body) in files {
+        z.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(body).unwrap();
+    }
+    z.finish().unwrap();
+}
+
+/// The bytes of a zip with `files`.
+fn zip_bytes(name: &str, files: &[(&str, &str)]) -> Vec<u8> {
+    let path = fresh(name).join("inner.zip");
+    let files: Vec<_> = files
+        .iter()
+        .map(|(n, b)| (*n, b.as_bytes().to_vec()))
+        .collect();
+    zip_of(&path, &files);
+    fs::read(path).unwrap()
+}
+
+#[test]
+fn an_archive_of_archives_is_opened_one_level_down() {
+    let (_, mut ws) = lab("imp-nested");
+    let one = zip_bytes("imp-nested-1", &[("101/#Win/face.fpk", "a")]);
+    let two = zip_bytes("imp-nested-2", &[("202/#Win/face.fpk", "b")]);
+    let outer = fresh("imp-nested-src").join("Facepack.zip");
+    let files = [
+        ("Player One.zip", one),
+        ("Player Two.zip", two),
+        ("readme.txt", b"hi".to_vec()),
+    ];
+    zip_of(&outer, &files);
+    let done = import(&mut ws, &outer, Options::default()).unwrap();
+    assert_eq!(done.kind.describe(), "Faces");
+    let dir = ws.dir.join("mods").join(&done.id);
+    assert!(dir.join("faces/101/#Win/face.fpk").is_file());
+    assert!(dir.join("faces/202/#Win/face.fpk").is_file());
+}
+
+#[test]
+fn an_archive_beside_mod_files_is_not_opened() {
+    let (_, mut ws) = lab("imp-nested-not");
+    let inner = zip_bytes("imp-nested-not-1", &[("101/#Win/face.fpk", "a")]);
+    let outer = fresh("imp-nested-not-src").join("Kit.zip");
+    zip_of(
+        &outer,
+        &[
+            ("Kit/common/a.dds", b"1".to_vec()),
+            ("Kit/common/extra.zip", inner),
+        ],
+    );
+    let done = import(&mut ws, &outer, Options::default()).unwrap();
+    assert_eq!(done.kind.describe(), "Livecpk");
+    assert!(
+        ws.dir
+            .join("mods")
+            .join(&done.id)
+            .join("Kit/common/extra.zip")
+            .is_file()
+    );
+}

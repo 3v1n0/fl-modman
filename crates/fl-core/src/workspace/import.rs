@@ -122,12 +122,33 @@ fn listing<'a>(dir: &Path, base: &'a Snapshot, t: &'a Target) -> Result<Listing<
     }
     files.sort();
     dirs.sort();
+    let at = dir.to_path_buf();
     Ok(Listing {
         files,
         dirs,
         base,
         t,
+        below: Box::new(move |sub| folders_below(&at, sub)),
     })
+}
+
+/// The folder names inside `dir/sub`, each part of `sub` matched whatever its case.
+fn folders_below(dir: &Path, sub: &str) -> Vec<String> {
+    let real = |p: &PathBuf| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    let mut at = dir.to_path_buf();
+    for part in sub.split('/') {
+        let named = |e: &PathBuf| real(e) && file_name(e).eq_ignore_ascii_case(part);
+        match sorted(&at).unwrap_or_default().into_iter().find(named) {
+            Some(next) => at = next,
+            None => return Vec::new(),
+        }
+    }
+    let inside = sorted(&at).unwrap_or_default();
+    inside
+        .iter()
+        .filter(|e| real(e))
+        .map(|e| file_name(e))
+        .collect()
 }
 
 /// How many folders below the start the search for mod roots goes.
@@ -446,6 +467,14 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
     if !real.is_empty() {
         found = real;
     }
+    // Faces in several folders are one mod: each folder has its own player.
+    let faces = found.iter().all(|(_, k)| k.describe() == "Faces");
+    if kind.is_none() && found.len() > 1 && faces {
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        let dirs = found.iter().map(|(r, k)| (top.join(r), Some(*k))).collect();
+        let fallback = None;
+        return Ok(Roots { dirs, fallback });
+    }
     let layout = match kind {
         None => sider_layout(top, &found, true)?,
         Some(_) => None,
@@ -597,8 +626,14 @@ fn merge(parts: Vec<Result<Manifest>>) -> Result<Manifest> {
     let mut all = Manifest::default();
     for m in parts {
         let m = m?;
-        all.put.extend(m.put);
+        // Several roots of one kind share their put and their `cpk.root`.
+        for put in m.put {
+            if !all.put.iter().any(|p| p.from == put.from && p.to == put.to) {
+                all.put.push(put);
+            }
+        }
         all.cpk_root.extend(m.cpk_root);
+        all.cpk_root.dedup();
         all.lua_module.extend(m.lua_module);
         all.map_teams.extend(m.map_teams);
     }

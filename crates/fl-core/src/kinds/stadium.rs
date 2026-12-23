@@ -6,12 +6,14 @@ use crate::codec::map_teams::{MapTeams, Team, known, likely, normalize_key};
 pub struct Stadium;
 
 impl ModKind for Stadium {
-    /// A `stadium*` entry, or livecpk content next to the Stadium Server `AddOn/` folder (above
-    /// livecpk, which would otherwise take the stadium's `common/`).
+    /// A `stadium*` entry, or livecpk content with the Stadium Server `AddOn/` folder or the
+    /// models of exactly one stadium slot (above livecpk, which would take its `common/`).
     fn detect(&self, top: &Listing) -> u8 {
         let named = |n: &String| n.to_ascii_lowercase().starts_with("stadium");
         let addon = top.dirs.iter().any(|d| d.eq_ignore_ascii_case("AddOn"));
-        let server = addon && livecpk::Livecpk.detect(top) > 0;
+        let livecpk = livecpk::Livecpk.detect(top) > 0;
+        let slots = || (top.below)("Asset/model/bg").iter().filter(|d| slot(d).is_some()).count();
+        let server = livecpk && (addon || slots() == 1);
         let hit = top.files.iter().chain(&top.dirs).any(named) || server;
         if hit { 30 } else { 0 }
     }
@@ -74,14 +76,16 @@ fn team_id(map: Option<&MapTeams>, team: &str) -> Result<String> {
     }
 }
 
+/// The `NNN` of a stadium slot folder name (`st009`).
+fn slot(s: &str) -> Option<&str> {
+    let st = s.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("st"));
+    let n = s.get(2..).filter(|d| d.len() == 3 && d.bytes().all(|b| b.is_ascii_digit()));
+    n.filter(|_| st)
+}
+
 /// The most frequent `NNN` of a `bg/stNNN/` folder in the payload (the lowest on a tie): the
 /// stadium slot the mod's models are built for (`model/bg/st009/...`).
 fn bg_slot(files: &[String]) -> Option<String> {
-    fn slot(s: &str) -> Option<&str> {
-        let st = s.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("st"));
-        let n = s.get(2..).filter(|d| d.len() == 3 && d.bytes().all(|b| b.is_ascii_digit()));
-        n.filter(|_| st)
-    }
     let mut count = std::collections::BTreeMap::new();
     for f in files {
         let parts: Vec<&str> = f.split('/').collect();
