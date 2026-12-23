@@ -171,13 +171,17 @@ fn layout_parent(root: &str) -> Option<String> {
 }
 
 /// The parts of the Sider layout the candidates `found` make, if they are all its folder holds.
-fn sider_layout(top: &Path, found: &[(String, Kind)], alone: bool) -> Result<Option<Parts>> {
+fn sider_layout(
+    top: &Path,
+    found: &[(String, Kind)],
+    whole_archive: bool,
+) -> Result<Option<Parts>> {
     let mut parents = found.iter().map(|(r, _)| layout_parent(r));
     let Some(Some(p)) = parents.next() else {
         return Ok(None);
     };
     // Other content beside the layout's folder would be left out, unless it is another choice.
-    let partial = alone && !p.is_empty() && !left_out(top, &p)?.is_empty();
+    let partial = whole_archive && !p.is_empty() && !left_out(top, &p)?.is_empty();
     if parents.any(|q| q.as_ref() != Some(&p)) || partial {
         return Ok(None);
     }
@@ -244,87 +248,133 @@ fn file_name(p: &Path) -> String {
 
 /// What the player can pick among `found`: each root, or the folder of a whole Sider layout.
 fn choices(top: &Path, found: &[(String, Kind)]) -> Result<Vec<Choice>> {
-    let mut units: BTreeMap<String, Vec<(String, Kind)>> = BTreeMap::new();
+    let mut by_folder: BTreeMap<String, Vec<(String, Kind)>> = BTreeMap::new();
     for c in found {
-        let parent = layout_parent(&c.0).filter(|p| !p.is_empty());
-        units
-            .entry(parent.unwrap_or(c.0.clone()))
-            .or_default()
-            .push(c.clone());
+        let folder = layout_parent(&c.0).filter(|p| !p.is_empty());
+        let members = by_folder.entry(folder.unwrap_or(c.0.clone())).or_default();
+        members.push(c.clone());
     }
-    // Each choice with the game files it replaces.
-    let mut out: Vec<(Choice, BTreeSet<String>)> = Vec::new();
-    let files = |dir: &Path, kind: &str| -> BTreeSet<String> {
-        // A livecpk folder replaces the paths inside it; a stadium has a folder of its own.
-        let prefix = match kind {
-            "Livecpk" => String::new(),
-            "Stadium" => lower(&file_name(dir)),
-            _ => kind.into(),
-        };
-        let files = payload(dir, kind == "Content").unwrap_or_default();
-        let game = files.iter().filter(|f| !TEXT.contains(&ext(f).as_str()));
-        game.map(|f| format!("{prefix}/{}", lower(f))).collect()
-    };
-    for (root, members) in units {
+    let mut picks: Vec<(String, Vec<(PathBuf, Kind)>)> = Vec::new();
+    for (root, members) in by_folder {
         let layout = match members[0].0 != root {
             true => sider_layout(top, &members, false)?,
             false => None,
         };
         match layout {
             Some(parts) => {
-                let kind = |k: &Option<Kind>| k.map_or("", |k| k.describe());
-                let mut kinds: Vec<_> = parts.iter().map(|p| kind(&p.1)).collect();
-                kinds.dedup();
-                let replaced = parts.iter().flat_map(|p| files(&p.0, kind(&p.1))).collect();
-                out.push((
-                    Choice {
-                        root,
-                        kinds,
-                        rival: false,
-                    },
-                    replaced,
-                ));
+                let parts = parts.into_iter().filter_map(|(d, k)| Some((d, k?)));
+                picks.push((root, parts.collect()));
             }
-            None => {
-                for (root, k) in members {
-                    let replaced = files(&top.join(&root), k.describe());
-                    let kinds = vec![k.describe()];
-                    out.push((
-                        Choice {
-                            root,
-                            kinds,
-                            rival: false,
-                        },
-                        replaced,
-                    ));
-                }
-            }
+            None => picks.extend(members.into_iter().map(|(r, k)| {
+                let dir = top.join(&r);
+                (r, vec![(dir, k)])
+            })),
         }
     }
-    let mut users: BTreeMap<&str, usize> = BTreeMap::new();
-    for f in out.iter().flat_map(|c| &c.1) {
-        *users.entry(f).or_default() += 1;
+    let replaced = |parts: &Vec<(PathBuf, Kind)>| -> BTreeSet<String> {
+        let files = parts.iter().flat_map(|(d, k)| replaced_files(d, *k));
+        files.collect()
+    };
+    let replaced: Vec<_> = picks.iter().map(|p| replaced(&p.1)).collect();
+    let choices = picks.into_iter().zip(variants(&replaced));
+    Ok(choices
+        .map(|((root, parts), variant)| {
+            let mut kinds: Vec<_> = parts.iter().map(|p| p.1.describe()).collect();
+            kinds.dedup();
+            Choice {
+                root,
+                kinds,
+                variant,
+            }
+        })
+        .collect())
+}
+
+/// The game files a mod root replaces, as the lowercase game path, or `cpk/<path>` inside a livecpk.
+fn replaced_files(dir: &Path, kind: Kind) -> Vec<String> {
+    let kind = kind.describe();
+    // A folder with a link lists nothing here; it is refused when picked.
+    let files = payload(dir, kind == "Content").unwrap_or_default();
+    let files = files.iter().map(|f| lower(f));
+    let place = |f: String| match kind {
+        "Livecpk" => format!("cpk/{f}"),
+        "Lua" => format!("sideraddons/modules/{f}"),
+        "Content" => format!("sideraddons/content/{f}"),
+        "Stadium" => format!(
+            "sideraddons/content/stadiums/{}/{f}",
+            lower(&file_name(dir))
+        ),
+        "Download" => format!("download/{f}"),
+        // Loose files name their own place; inside a livecpk folder, its name does not count.
+        _ => match f
+            .strip_prefix("sideraddons/livecpk/")
+            .and_then(|r| r.split_once('/'))
+        {
+            Some((_, inner)) => format!("cpk/{inner}"),
+            None => f,
+        },
+    };
+    // A livecpk holds no readme or preview picture: those shared by a pack are no game file.
+    let beside = |f: &String| kind == "Livecpk" && NOT_CPK.contains(&ext(f).as_str());
+    files.filter(|f| !beside(f)).map(place).collect()
+}
+
+/// Which choices are variants: at least half of what one replaces, another replaces too.
+fn variants(replaced: &[BTreeSet<String>]) -> Vec<bool> {
+    let mut times_replaced: BTreeMap<&str, usize> = BTreeMap::new();
+    for f in replaced.iter().flatten() {
+        *times_replaced.entry(f).or_default() += 1;
     }
-    // Variants: at least half of what a choice replaces, another choice replaces too.
-    let shared = |f: &&String| users[f.as_str()] > 1;
-    let half = |files: &BTreeSet<String>| {
+    let shared = |f: &&String| times_replaced[f.as_str()] > 1;
+    let mostly_shared = |files: &&BTreeSet<String>| {
         let n = files.iter().filter(shared).count();
         n > 0 && n * 2 >= files.len()
     };
-    let contested: BTreeSet<&String> = out
-        .iter()
-        .filter(|c| half(&c.1))
-        .flat_map(|c| &c.1)
-        .collect();
+    let contested: BTreeSet<&String> = replaced.iter().filter(mostly_shared).flatten().collect();
     // The other side of a variant is one too, however much more it holds.
-    let rival =
-        |files: &BTreeSet<String>| files.iter().any(|f| shared(&f) && contested.contains(f));
-    let rivals: Vec<bool> = out.iter().map(|c| rival(&c.1)).collect();
-    let choices = out.into_iter().zip(rivals);
-    Ok(choices
-        .map(|((c, _), rival)| Choice { rival, ..c })
-        .collect())
+    let variant = |files: &BTreeSet<String>| files.iter().any(|f| contested.contains(f));
+    replaced.iter().map(variant).collect()
 }
+
+/// The `lua.module` names the mod's text files list, lowercase, in the order written.
+fn listed_modules(top: &Path) -> Vec<String> {
+    let (mut names, mut read) = (Vec::new(), 0);
+    // Shallow folders first: the readme sits near the top.
+    let mut dirs = std::collections::VecDeque::from([(top.to_path_buf(), 0)]);
+    while let Some((dir, depth)) = dirs.pop_front() {
+        for e in sorted(&dir).unwrap_or_default() {
+            let Ok(m) = fs::symlink_metadata(&e) else {
+                continue;
+            };
+            let text = ["txt", "md"].contains(&ext(&file_name(&e)).as_str());
+            if m.is_dir() && depth < SEARCH_DEPTH {
+                dirs.push_back((e, depth + 1));
+            } else if m.is_file() && text && m.len() <= README_MAX && read < READMES_MAX {
+                read += 1;
+                let bytes = fs::read(&e).unwrap_or_default();
+                let text = String::from_utf8_lossy(&bytes);
+                let listed = text.lines().filter_map(module_line);
+                listed.for_each(|n| {
+                    if !names.contains(&n) {
+                        names.push(n)
+                    }
+                });
+            }
+        }
+    }
+    names
+}
+
+/// The module a `lua.module = "name"` line names, lowercase.
+fn module_line(line: &str) -> Option<String> {
+    let value = line.trim().strip_prefix("lua.module")?.trim_start();
+    let name = value.strip_prefix('=')?.trim_start().strip_prefix('"')?;
+    name.split_once('"').map(|(name, _)| lower(name))
+}
+
+/// How many text files of a mod are read for its `lua.module` lines, and how large each may be.
+const READMES_MAX: usize = 32;
+const README_MAX: u64 = 256 * 1024;
 
 /// The entries of `dir`, sorted.
 fn sorted(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -394,7 +444,10 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
             None => choices(top, &found)?,
             Some(_) => Vec::new(),
         };
-        Err(Error::AmbiguousRoot(found, choices))
+        Err(Error::AmbiguousRoot {
+            candidates: found,
+            choices,
+        })
     } else if kind.is_some() {
         Ok(reached)
     } else {
@@ -416,9 +469,10 @@ const DOCS: [&str; 19] = [
     "bmp", "webp", "bat", "cmd", "ps1", "sh",
 ];
 
-/// Text a mod ships beside its files at any depth: never a game file.
-const TEXT: [&str; 9] = [
-    "txt", "md", "pdf", "doc", "docx", "rtf", "html", "htm", "url",
+/// Files a mod ships inside a livecpk folder that the game never reads from there.
+const NOT_CPK: [&str; 16] = [
+    "txt", "md", "pdf", "doc", "docx", "rtf", "html", "htm", "url", "png", "jpg", "jpeg", "gif",
+    "bmp", "nfo", "db",
 ];
 
 /// Video files: a tutorial when one lies beside a mod root, payload anywhere else.
@@ -754,6 +808,14 @@ fn stage(
             ..m
         }),
     };
+    // The author's `lua.module` lines give the order the modules load in.
+    let manifest = manifest.map(|mut m| {
+        let listed = listed_modules(top);
+        let place = |name: &String| listed.iter().position(|l| *l == lower(name));
+        m.lua_module
+            .sort_by_key(|name| place(name).unwrap_or(usize::MAX));
+        m
+    });
     let kind = found[0];
     let given = match (opt.manifest, src.known) {
         (Some(m), _) => Some(fs::read_to_string(m).map_err(io(m))?),

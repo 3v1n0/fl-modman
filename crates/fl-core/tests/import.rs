@@ -473,16 +473,63 @@ fn a_video_is_a_tutorial_only_beside_the_mod_root() {
     assert!(err.contains("cannot tell the mod root"), "{err}");
 }
 
+#[test]
+fn modules_load_in_the_order_the_readme_lists_them() {
+    let (_, mut ws) = lab("imp-order");
+    let src = fresh("imp-order-src").join("Scores");
+    let readme = "Lines to add to sider\r\n  lua.module = \"team-alias.lua\"\r\n\
+                  lua.module=\"Scoreboard.lua\"\r\nlua.module = \"missing.lua\"\r\n";
+    write_files(
+        &src,
+        &[
+            ("READ ME.txt", readme),
+            ("modules/Animation.lua", "return {}"),
+            ("modules/extra.lua", "return {}"),
+            ("modules/scoreboard.lua", "return {}"),
+            ("modules/team-alias.lua", "return {}"),
+        ],
+    );
+    import(&mut ws, &src, Options::default()).unwrap();
+    let pkg = &ws.packages().unwrap()["scores"];
+    // Listed modules first, in the readme's order; the others keep theirs.
+    let want = [
+        "team-alias.lua",
+        "scoreboard.lua",
+        "Animation.lua",
+        "extra.lua",
+    ];
+    assert_eq!(pkg.manifest.lua_module, want);
+}
+
+#[test]
+fn modules_keep_their_order_without_lines_in_a_readme() {
+    let (_, mut ws) = lab("imp-order-none");
+    let src = fresh("imp-order-none-src").join("Cams");
+    let files = [
+        (
+            "readme.txt",
+            "copy the modules folder\n# lua.module = \"b.lua\"\n",
+        ),
+        ("modules/a.lua", "return {}"),
+        ("modules/b.lua", "return {}"),
+    ];
+    write_files(&src, &files);
+    import(&mut ws, &src, Options::default()).unwrap();
+    let pkg = &ws.packages().unwrap()["cams"];
+    assert_eq!(pkg.manifest.lua_module, ["a.lua", "b.lua"]);
+}
+
 /// The choices import offers for `files` as a folder named `name`: root, kinds, rival.
 fn offered(name: &str, files: &[(&str, &str)]) -> Vec<(String, String, bool)> {
     let (_, mut ws) = lab(&format!("imp-{name}"));
     let src = fresh(&format!("imp-{name}-src")).join(name);
     write_files(&src, files);
-    let Err(fl_core::Error::AmbiguousRoot(_, choices)) = import(&mut ws, &src, Options::default())
+    let Err(fl_core::Error::AmbiguousRoot { choices, .. }) =
+        import(&mut ws, &src, Options::default())
     else {
         panic!("{name}: expected a question");
     };
-    let row = |c: fl_core::Choice| (c.root, c.kinds.join("+"), c.rival);
+    let row = |c: fl_core::Choice| (c.root, c.kinds.join("+"), c.variant);
     choices.into_iter().map(row).collect()
 }
 
@@ -510,8 +557,10 @@ fn folders_that_replace_the_same_files_are_variants_whatever_their_names() {
     let pack = [
         ("P/Red/common/r.dds", "1"),
         ("P/Red/common/readme.txt", ""),
+        ("P/Red/common/preview.jpg", ""),
         ("P/Blue/common/b.dds", "2"),
         ("P/Blue/common/readme.txt", ""),
+        ("P/Blue/common/preview.jpg", ""),
     ];
     assert!(offered("pack-plain", &pack).iter().all(|c| !c.2));
     assert!(!refused("pack-msg", &pack).contains("pick one"));
@@ -546,6 +595,27 @@ fn variants_are_marked_on_both_sides_and_never_against_themselves() {
         rivals("var-self", &files),
         [r("Bonus", false), r("EN", false)]
     );
+    // Three files each, one in common: under half, so a pack.
+    let files = [
+        ("A/common/x.dds", "1"),
+        ("A/common/a1.dds", "1"),
+        ("A/common/a2.dds", "1"),
+        ("B/common/x.dds", "2"),
+        ("B/common/b1.dds", "2"),
+        ("B/common/b2.dds", "2"),
+    ];
+    assert_eq!(
+        rivals("var-under-half", &files),
+        [r("A", false), r("B", false)]
+    );
+    // A Lua module and loose files that place the same module are variants.
+    let files = [
+        ("Lite/modules/cam.lua", "return {}"),
+        ("Full/dxgi.dll", "MZ"),
+        ("Full/SiderAddons/modules/cam.lua", "return {}"),
+    ];
+    let got = rivals("var-kinds", &files);
+    assert!(got.len() == 2 && got.iter().all(|c| c.1), "{got:?}");
     // Two stadiums have a folder each.
     let files = [("Camp Nou/stadium.fpk", "1"), ("Anfield/stadium.fpk", "2")];
     assert_eq!(

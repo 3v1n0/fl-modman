@@ -9,20 +9,20 @@ pub struct Choice {
     pub root: String,
     pub kinds: Vec<&'static str>,
     /// Whether it replaces the same game files as another choice: variants, pick one.
-    pub rival: bool,
+    pub variant: bool,
 }
 
 /// The message of an ambiguous root: the candidates, and the variants among the choices.
 fn ambiguous(roots: &[(String, crate::kinds::Kind)], choices: &[Choice]) -> String {
     let list = |r: &(String, crate::kinds::Kind)| format!("{} ({:?})", printable(&r.0), r.1);
     let list: Vec<_> = roots.iter().map(list).collect();
-    let rivals: Vec<_> = choices.iter().filter(|c| c.rival).collect();
-    let rivals: Vec<_> = rivals.iter().map(|c| printable(&c.root)).collect();
-    let pick = match rivals.is_empty() {
+    let variants: Vec<_> = choices.iter().filter(|c| c.variant).collect();
+    let variants: Vec<_> = variants.iter().map(|c| printable(&c.root)).collect();
+    let pick = match variants.is_empty() {
         true => String::new(),
         false => format!(
             "; these replace the same files, so pick one: {}",
-            rivals.join(", ")
+            variants.join(", ")
         ),
     };
     format!(
@@ -64,8 +64,11 @@ pub enum Error {
     )]
     Drift(Vec<String>),
     /// Import could not tell the mod root: the candidate roots and their types.
-    #[error("{}", ambiguous(.0, .1))]
-    AmbiguousRoot(Vec<(String, crate::kinds::Kind)>, Vec<Choice>),
+    #[error("{}", ambiguous(candidates, choices))]
+    AmbiguousRoot {
+        candidates: Vec<(String, crate::kinds::Kind)>,
+        choices: Vec<Choice>,
+    },
     /// Import found one candidate root, but other content beside it would be left out.
     #[error(
         "only {} looks like a mod root, but importing it would leave out: {}; re-run with \

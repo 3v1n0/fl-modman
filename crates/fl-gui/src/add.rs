@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{RichText, Ui};
+use std::collections::BTreeSet;
+
 use fl_core::Choice;
 use fl_core::Error;
 use fl_core::catalog::Catalog;
@@ -69,21 +71,15 @@ pub fn team_stage(cache: Option<&Cache>) -> Stage {
 /// Whether the choices can import as one mod: no variants, none nested, parts or a livecpk pack.
 fn can_combine(choices: &[Choice]) -> bool {
     let inside = |a: &str, b: &str| a == "." || b.starts_with(&format!("{a}/"));
-    let distinct = |key: fn(&Choice) -> String| {
-        let keys: std::collections::BTreeSet<_> = choices.iter().map(key).collect();
-        keys.len() == choices.len()
-    };
+    let distinct = |v: Vec<String>| v.iter().collect::<BTreeSet<_>>().len() == v.len();
     let name = |c: &Choice| c.root.rsplit('/').next().unwrap_or_default().to_lowercase();
     let nested = |a: &Choice| choices.iter().any(|b| inside(&a.root, &b.root));
-    let pack = same_kind(choices) && choices[0].kinds == ["Livecpk"] && distinct(name);
-    let free = !choices.iter().any(|c| c.rival || nested(c));
+    let names = distinct(choices.iter().map(name).collect());
+    let pack = same_kind(choices) && choices[0].kinds == ["Livecpk"] && names;
+    let free = !choices.iter().any(|c| c.variant || nested(c));
     // Parts of one mod: no kind comes twice.
-    let kinds: Vec<_> = choices.iter().flat_map(|c| &c.kinds).collect();
-    let parts = kinds
-        .iter()
-        .collect::<std::collections::BTreeSet<_>>()
-        .len()
-        == kinds.len();
+    let kinds = choices.iter().flat_map(|c| &c.kinds).map(|k| k.to_string());
+    let parts = distinct(kinds.collect());
     choices.len() > 1 && free && (parts || pack)
 }
 
@@ -95,7 +91,7 @@ fn same_kind(choices: &[Choice]) -> bool {
 /// What a choice's row says beside its folder: its kinds, and that it is a variant.
 fn detail(c: &Choice) -> String {
     let kinds = c.kinds.join(" + ");
-    match c.rival {
+    match c.variant {
         true => format!("{kinds}, replaces the same files as another: pick one"),
         false => kinds,
     }
@@ -128,7 +124,7 @@ fn start(app: &mut App, team: Option<String>) {
 /// `e` with the source path cut to its file name: the banner shows no user folder.
 fn short_error(e: Error, src: &Path) -> Error {
     match e {
-        Error::AmbiguousRoot(..) | Error::NeedsTeam | Error::Drift(_) => e,
+        Error::AmbiguousRoot { .. } | Error::NeedsTeam | Error::Drift(_) => e,
         e => {
             let name = src.file_name().unwrap_or(src.as_os_str()).to_string_lossy();
             input(e.to_string().replace(&src.display().to_string(), &name))
@@ -331,10 +327,10 @@ mod tests {
 
     #[test]
     fn all_is_offered_for_parts_of_a_mod_and_for_livecpk_packs_without_variants() {
-        let c = |root: &str, kinds: &[&'static str], rival| Choice {
+        let c = |root: &str, kinds: &[&'static str], variant| Choice {
             root: root.into(),
             kinds: kinds.to_vec(),
-            rival,
+            variant,
         };
         let (cpk, lua) = (&["Livecpk"][..], &["Lua"][..]);
         assert!(can_combine(&[

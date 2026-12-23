@@ -197,14 +197,19 @@ folder, a layout folder appears in two spellings, a layout folder is a link, or 
 be variants). If the layout does not build or load, import does what it did before the rule: it takes the single
 candidate, or asks with the candidate list. The output names the roots and says the install was guessed.
 
+**Load order from the readme.** A guessed import reads the mod's `.txt` and `.md` files (the 32 nearest the top, 256 KB
+each at most) for `lua.module = "name"` lines. Modules the mod registers that those lines name come first, in the
+order written; the others follow in their own order. The lines add no module and remove none.
+
 **Choices and variants.** When import asks, it also works out what the player can pick: each candidate root, or the
 folder of a whole Sider layout (`EN/` holding `livecpk/<name>/` + `modules/`), which `--root EN` then imports with all
 its parts (a given `--root` folder that is no mod root itself is searched like an archive). A choice is a variant when at
-least half of the game files it replaces are replaced by another choice too, compared by the path inside a livecpk
-folder (its own folder name does not count) and by `modules/` or `content/` path, without letter case. Names play no
+least half of the game files it replaces are replaced by another choice too, compared by the place in the game
+without letter case; for a livecpk folder that is the path inside it (its own name does not count, nor a readme or
+picture in it), also when loose files bring the folder. Names play no
 part: `Black/` and `Purple/` holding the same paths are variants, `Red/` and `Blue/` holding different ones are a pack.
-The message lists the variants after "these replace the same files, so pick one". Limit: variants are not grouped, so a
-pack where some folders compete and others do not is shown as all variants.
+The choice on the other side of a variant is one too, and each stadium has a folder of its own. The message lists the variants after "these replace the same files, so pick one". Limit: variants are not
+grouped, so two separate sets of variants are listed together.
 
 **A file fl-modman does not know.** When neither the catalog nor a given `mod.toml` says how a mod installs, import
 installs it by its detected type and says the install was guessed: `Imported::notice` returns the lines the CLI
