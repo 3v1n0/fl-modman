@@ -192,7 +192,7 @@ mod. The layout is one folder holding `modules/` (a Lua candidate), `livecpk/<na
 `content/`, in any letter case, with at least two parts and at least one of `modules/` or `content/`; everything else in
 that folder and beside its wrapper folders must be documentation, media or a tutorial video. `content/` is copied whole
 to `SiderAddons/content/`, its top-level text and pictures included. It is not a layout, and import asks as before, when:
-a part is of another kind (a `.dll` in `modules/`, a stadium in `content/`), a livecpk folder is named like a layout
+a part is of another kind (a `.dll` in `modules/`, a `stadium*` name anywhere in `content/`), a livecpk folder is named like a layout
 folder, a layout folder appears in two spellings, a layout folder is a link, or only livecpk folders are there (they may
 be variants). If the layout does not build or load, import does what it did before the rule: it takes the single
 candidate, or asks with the candidate list. The output names the roots and says the install was guessed.

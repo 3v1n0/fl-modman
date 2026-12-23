@@ -193,23 +193,26 @@ fn sider_layout(top: &Path, found: &[(String, Kind)]) -> Result<Option<Parts>> {
             return Ok(None);
         }
         match name.as_str() {
-            "modules" => match part(&e, "Lua") {
+            "modules" => match part(&e, "Lua").filter(|_| real_dir(&e)) {
                 Some(k) => module = Some((e, Some(k))),
                 None => return Ok(None),
             },
-            "content" if real_dir(&e) && !payload(&e, true)?.is_empty() => {
-                let stadium =
-                    |(d, k): (&PathBuf, &Kind)| d.starts_with(&e) && k.describe() == "Stadium";
-                if kinds.iter().any(stadium) {
-                    return Ok(None);
+            "content" if real_dir(&e) => {
+                // A stadium needs its team, at any depth; a link is for the old path to refuse.
+                let stadium = |f: &String| f.split('/').any(|p| lower(p).starts_with("stadium"));
+                match payload(&e, true) {
+                    Ok(files) if files.is_empty() => {}
+                    Ok(files) if !files.iter().any(stadium) => {
+                        content = Some((e, Some(kinds::CONTENT)));
+                    }
+                    _ => return Ok(None),
                 }
-                content = Some((e, Some(kinds::CONTENT)));
             }
             "livecpk" if real_dir(&e) => {
                 for c in sorted(&e)? {
                     let taken = LAYOUT.contains(&file_name(&c).to_ascii_lowercase().as_str());
                     match (part(&c, "Livecpk"), is_doc(&c)?) {
-                        (Some(k), _) if !taken => parts.push((c, Some(k))),
+                        (Some(k), _) if !taken && real_dir(&c) => parts.push((c, Some(k))),
                         (None, true) => {}
                         _ => return Ok(None),
                     }
@@ -224,6 +227,10 @@ fn sider_layout(top: &Path, found: &[(String, Kind)]) -> Result<Option<Parts>> {
     parts.extend(module);
     parts.extend(content);
     Ok((others && parts.len() > 1).then_some(parts))
+}
+
+fn lower(s: &str) -> String {
+    s.to_ascii_lowercase()
 }
 
 /// The name of the last part of `p`.

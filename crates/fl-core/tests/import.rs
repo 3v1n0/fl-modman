@@ -379,6 +379,10 @@ fn a_layout_part_of_the_wrong_kind_still_asks() {
         "kind-stadium",
         &[lua, ("content/stadiums/Nou/common/a.bin", "x")],
     );
+    let deep = ("content/a/b/c/d/stadium.fpk", "x");
+    asks("kind-stadium-deep", &[lua, deep]);
+    let nou = ("content/stadiums/Nou/s.fpk", "x");
+    asks("kind-stadium-lua", &[lua, ("content/init.lua", "x"), nou]);
     // A livecpk folder named like a layout folder would mix with it in the package.
     asks("kind-named", &[("livecpk/modules/common/x.dds", "a"), lua]);
     // Livecpk folders alone may be variants of one mod.
@@ -405,6 +409,18 @@ fn a_layout_with_two_spellings_or_a_linked_folder_still_asks() {
     std::os::unix::fs::symlink(root.join("out"), root.join("Mod/content")).unwrap();
     let err = import(&mut ws, &root.join("Mod"), Options::default()).err();
     assert!(err.is_some() && ws.state.mods.is_empty(), "{err:?}");
+    // A linked `modules` or livecpk folder is no part either.
+    write_files(&root, &[("lua/m.lua", "x"), ("cpk/common/x.dds", "x")]);
+    for (name, file, link, to) in [
+        ("M1", "M1/content/k/a.bin", "M1/modules", "lua"),
+        ("M2", "M2/modules/m.lua", "M2/livecpk/A", "cpk"),
+    ] {
+        write_files(&root, &[(file, "x")]);
+        std::fs::create_dir_all(root.join(link).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(root.join(to), root.join(link)).unwrap();
+        let err = import(&mut ws, &root.join(name), Options::default()).err();
+        assert!(err.is_some() && ws.state.mods.is_empty(), "{name}: {err:?}");
+    }
 }
 
 #[test]
