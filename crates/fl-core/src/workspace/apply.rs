@@ -76,7 +76,10 @@ impl Workspace {
             let ignored = t.drift_ignored(p) && cur.contains_key(p);
             let owned = last.owns(p) || owned.contains(p);
             let untouched = !owned && base.files.contains_key(p);
-            !((ignored || untouched) && b3(&expected, p) == b3(&want, p))
+            // A kit map fl-modman never wrote is the player's: it is never deleted.
+            let theirs = matches!(op, Op::Del { .. }) && p == t.kit_map && !owned;
+            let theirs = theirs && !base.files.contains_key(p);
+            !theirs && !((ignored || untouched) && b3(&expected, p) == b3(&want, p))
         });
         let touched = plan.ops.iter().map(Op::path);
         // Every hide is a drift path: a stock file already missing when first hidden is drift
@@ -335,14 +338,19 @@ impl Workspace {
         // A kit map whose text was never kept is taken as it is now too.
         let map = &self.t.kit_map.clone();
         let unkept = c.base.files.contains_key(map) && !c.base.docs.contains_key(map);
+        // Not while a mod puts or hides it: the game's file is then that mod's, or absent.
+        let owns = |p: &Package| p.puts.contains_key(map) || p.hides.contains(map);
+        let unkept = unkept && !self.packages()?.values().any(owns);
         let size = fs::metadata(self.state.game.join(map)).map(|m| m.len());
-        if let (true, Ok(size)) = (unkept, size) {
+        if let (true, Ok(size)) = (unkept, &size) {
+            let size = *size;
             let taken = FileHash {
                 size,
                 ..Default::default()
             };
             c.base.files.insert(map.clone(), taken);
         }
+        let unkept = unkept && size.is_ok();
         let changed = |p: &str| c.drift.iter().any(|d| d == p) || (unkept && p == map);
         c.base.refresh(&self.state.game, &self.t, changed)?;
         self.save_base(&c.base)?;

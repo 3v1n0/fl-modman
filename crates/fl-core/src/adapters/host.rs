@@ -251,12 +251,12 @@ fn tree_size(root: &Path) -> Result<(u64, u64)> {
 
 /// Opens the archives of a tree holding only archives (docs/engine.md, "Archives in archives").
 fn unpack_inner(root: &Path, limits: Limits, used: (u64, u64)) -> Result<()> {
-    let (mut inner, mut other) = (Vec::new(), false);
+    let (mut inner, mut other, mut metadata) = (Vec::new(), false, Vec::new());
     let mut sort = |rel: &str, p: &Path, _: &fs::Metadata| {
         let mac = rel.starts_with("__MACOSX/")
             || rel.rsplit('/').next().is_some_and(|n| n.starts_with("._"));
         match ext(rel).as_str() {
-            _ if mac => {}
+            _ if mac => metadata.push(p.to_path_buf()),
             "zip" | "7z" | "rar" => inner.push(p.to_path_buf()),
             e if crate::kinds::JUNK.contains(&e) || ["gif", "webp", "docx"].contains(&e) => {}
             _ => other = true,
@@ -272,6 +272,10 @@ fn unpack_inner(root: &Path, limits: Limits, used: (u64, u64)) -> Result<()> {
         return Err(input(format!(
             "the archive holds {n} archives, more than {MAX_INNER}; refused"
         )));
+    }
+    // macOS metadata beside the archives would count as content left out.
+    for file in metadata {
+        fs::remove_file(&file).map_err(io(&file))?;
     }
     // Each inner archive is charged what it wrote, also what it wrote twice.
     let (mut entries, mut bytes) = used;

@@ -51,6 +51,10 @@ pub(super) fn run(dir: &Path) -> Result<()> {
         }
         return Ok(());
     }
+    // Checked before the backup: a refused open leaves nothing behind.
+    if from < 3 {
+        game_folder(&table)?;
+    }
     let backup = backup(dir, from)?;
     let migrated = STEPS[from as usize - 1..]
         .iter()
@@ -167,17 +171,19 @@ fn restore(dir: &Path, backup: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The game folder of `state.toml`, which the step to format 3 reads.
+fn game_folder(state: &toml::Table) -> Result<PathBuf> {
+    let game = state.get("game").and_then(|g| g.as_str());
+    let reachable = game.map(PathBuf::from).filter(|g| g.is_dir());
+    let away = "the game folder is not reachable: open the workspace again when it is";
+    reachable.ok_or_else(|| input(away))
+}
+
 /// 2 → 3: keeps the kit map's text in each base snapshot that saw the file as it is now.
 fn kit_map_text(dir: &Path) -> Result<()> {
     let state: toml::Table = read_toml(&dir.join("state.toml"))?;
-    let game = state.get("game").and_then(|g| g.as_str());
     let map = crate::target::Target::fl27().kit_map;
-    let Some(game) = game.map(Path::new).filter(|g| g.is_dir()) else {
-        return Err(input(
-            "the game folder is not reachable: open the workspace again when it is",
-        ));
-    };
-    let file = game.join(&map);
+    let file = game_folder(&state)?.join(&map);
     let Ok(bytes) = fs::read(&file) else {
         return Ok(());
     };

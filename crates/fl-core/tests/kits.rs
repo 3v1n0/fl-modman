@@ -343,6 +343,10 @@ fn a_format_2_workspace_is_not_migrated_while_its_game_is_away() {
     fs::rename(&game, &away).unwrap();
     let err = Workspace::open(&dir).err().unwrap().to_string();
     assert!(err.contains("the game folder is not reachable"), "{err}");
+    assert!(
+        !dir.join("backup-format2").exists(),
+        "a refused open leaves no backup"
+    );
     fs::rename(&away, &game).unwrap();
     let ws = Workspace::open(&dir).unwrap();
     assert_eq!(ws.base().unwrap().docs[MAP].text, STOCK);
@@ -358,4 +362,57 @@ fn a_folder_with_an_order_file_and_other_mod_files_is_no_kit_folder() {
     );
     let done = import(&mut ws, &src, Options::default()).unwrap();
     assert_eq!(done.kind.describe(), "Loose");
+}
+
+#[test]
+fn restore_never_deletes_a_map_the_player_made() {
+    let (game, mut ws) = lab("kits-theirs");
+    write_files(&game, &[(MAP, "7, \"Mine\"\r\n")]);
+    let src = source("kits-theirs", &kit("Fener", "0197"));
+    import(&mut ws, &src, Options::default()).unwrap();
+    ws.restore().unwrap();
+    assert_eq!(
+        fs::read_to_string(game.join(MAP)).unwrap(),
+        "7, \"Mine\"\r\n"
+    );
+}
+
+/// A format 2 workspace with `pack` (it puts or hides the kit map) applied, then a game update.
+fn updated_with(name: &str, pack: &Path, manifest: Option<&Path>) -> (PathBuf, Workspace) {
+    let (game, mut ws) = lab_with_map(name);
+    let opt = Options {
+        manifest,
+        ..Default::default()
+    };
+    import(&mut ws, pack, opt).unwrap();
+    let list = ws.enabled();
+    ws.apply(&list, "pack", true, true).unwrap();
+    let dir = ws.dir.clone();
+    drop(ws);
+    as_format_2(&dir);
+    fs::write(game.join("FL_2027.exe"), "updated").unwrap();
+    (game, Workspace::open(&dir).unwrap())
+}
+
+#[test]
+fn accept_drift_keeps_the_stock_map_under_a_mod_that_replaced_it() {
+    let (game, mut ws) = updated_with("kits-ad-put", &legacy_pack("kits-ad-put"), None);
+    ws.accept_drift().unwrap();
+    ws.state.disabled = ws.state.mods.iter().cloned().collect();
+    ws.apply(&[], "off", true, true).unwrap();
+    assert_eq!(fs::read_to_string(game.join(MAP)).unwrap(), STOCK);
+}
+
+#[test]
+fn accept_drift_works_under_a_mod_that_hides_the_map() {
+    let manifest = fresh("kits-ad-hide-m").join("mod.toml");
+    let toml = "name = \"H\"\nhide = [\"@sider/content/kits/map.txt\"]\n[[put]]\nfrom = \"modules/\"\nto = \"@modules/\"\n";
+    fs::write(&manifest, toml).unwrap();
+    let src = fresh("kits-ad-hide-src").join("H");
+    write_files(&src, &[("k.lua", "return {}")]);
+    let (game, mut ws) = updated_with("kits-ad-hide", &src, Some(&manifest));
+    ws.accept_drift().unwrap();
+    ws.state.disabled = ws.state.mods.iter().cloned().collect();
+    ws.apply(&[], "off", true, true).unwrap();
+    assert_eq!(fs::read_to_string(game.join(MAP)).unwrap(), STOCK);
 }

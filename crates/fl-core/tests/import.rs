@@ -1404,6 +1404,7 @@ fn an_archive_of_archives_made_on_a_mac_is_opened() {
     let entries = [
         ("Pack/A.zip", inner),
         ("__MACOSX/Pack/._A.zip", b"mac".to_vec()),
+        ("Pack/._A.zip", b"mac".to_vec()),
         ("Pack/preview.gif", b"gif".to_vec()),
     ];
     zip_of(&outer, &entries);
