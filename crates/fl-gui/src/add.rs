@@ -14,7 +14,7 @@ use fl_core::Error;
 use fl_core::catalog::Catalog;
 use fl_core::codec::map_teams::{MapTeams, Team};
 use fl_core::error::input;
-use fl_core::import::{Imported, Options, import};
+use fl_core::import::{Imported, Options, import, printable};
 use fl_core::manifest::Package;
 
 use crate::app::{App, Cache, home};
@@ -222,7 +222,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         }
                     }
                     for c in &roots {
-                        if Row::new(&c.root, detail(c)).nav(ui, &mut app.nav) {
+                        if Row::new(printable(&c.root), detail(c)).nav(ui, &mut app.nav) {
                             picked = Some(vec![c.root.clone()]);
                         }
                     }

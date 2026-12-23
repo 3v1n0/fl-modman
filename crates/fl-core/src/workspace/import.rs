@@ -756,21 +756,6 @@ fn stage(
     if dirs.len() > 1 && opt.kind.is_some() {
         return Err(input("--type takes a single --root"));
     }
-    // Found roots never overlap; given ones are few.
-    let given = if opt.roots.is_empty() {
-        &[][..]
-    } else {
-        &dirs[..]
-    };
-    for (i, a) in given.iter().enumerate() {
-        if let Some(b) = given[i + 1..]
-            .iter()
-            .find(|b| a.starts_with(b) || b.starts_with(a))
-        {
-            let (a, b) = (rel(top, a), rel(top, b));
-            return Err(input(format!("the roots {a} and {b} overlap")));
-        }
-    }
     let (t, team) = (&ws.t, opt.team);
     let (mut found, mut copies, mut manifests) = (Vec::new(), Vec::new(), Vec::new());
     for (dir, placed) in dirs.iter().zip(placed) {
@@ -898,11 +883,22 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let roots = match opt.roots {
         [] => find_root(&top, base, &ws.t, opt.kind)?,
         roots => {
-            let mut dirs = Vec::new();
+            let mut given = Vec::new();
             for r in roots {
-                let dir = top.join(paths::normalize(r)?);
+                given.push(top.join(paths::normalize(r)?));
+            }
+            for (i, a) in given.iter().enumerate() {
+                let over = |b: &&PathBuf| a.starts_with(b) || b.starts_with(a);
+                if let Some(b) = given[i + 1..].iter().find(over) {
+                    let (a, b) = (rel(&top, a), rel(&top, b));
+                    return Err(input(format!("the roots {a} and {b} overlap")));
+                }
+            }
+            let mut dirs = Vec::new();
+            for dir in given {
                 // A given folder that is no mod root itself is searched: a whole Sider layout.
-                let plain = opt.kind.is_some() || !dir.is_dir();
+                let real = fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+                let plain = opt.kind.is_some() || !real;
                 match plain || kinds::detect(&listing(&dir, base, &ws.t)?).is_some() {
                     true => dirs.push((dir, None)),
                     false => match find_root(&dir, base, &ws.t, None) {

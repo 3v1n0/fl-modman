@@ -143,23 +143,33 @@ pub fn walk_files(
     visit: &mut dyn FnMut(&str, &Path, &fs::Metadata) -> Result<()>,
     skipped: &mut Vec<String>,
 ) -> Result<()> {
-    let dir = root.join(rel);
-    let mut entries: Vec<_> = fs::read_dir(&dir)
-        .map_err(io(&dir))?
-        .collect::<io::Result<_>>()
-        .map_err(io(&dir))?;
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
+    // A stack of open folders, not recursion: an archive may nest thousands of folders.
+    let list = |rel: String| -> Result<(String, std::vec::IntoIter<fs::DirEntry>)> {
+        let dir = root.join(&rel);
+        let entries = fs::read_dir(&dir).map_err(io(&dir))?;
+        let mut entries: Vec<_> = entries.collect::<io::Result<_>>().map_err(io(&dir))?;
+        entries.sort_by_key(|e| e.file_name());
+        Ok((rel, entries.into_iter()))
+    };
+    let mut open = vec![list(rel.to_string())?];
+    while let Some((rel, entries)) = open.last_mut() {
+        let Some(entry) = entries.next() else {
+            open.pop();
+            continue;
+        };
         let name = entry.file_name();
-        let name = name
-            .to_str()
-            .ok_or_else(|| Error::Input(format!("non-UTF-8 file name in {}", dir.display())))?;
+        let name = name.to_str().ok_or_else(|| {
+            Error::Input(format!(
+                "non-UTF-8 file name in {}",
+                root.join(&*rel).display()
+            ))
+        })?;
         let child = crate::paths::join(rel, name);
         let path = entry.path();
         // Not followed, and on Windows read from the listing without opening the file.
         let meta = entry.metadata().map_err(io(&path))?;
         if meta.is_dir() {
-            walk_files(root, &child, visit, skipped)?;
+            open.push(list(child)?);
         } else if meta.is_file() {
             visit(&child, &path, &meta)?;
         } else {

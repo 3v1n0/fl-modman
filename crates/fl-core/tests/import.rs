@@ -480,6 +480,23 @@ fn a_video_is_a_tutorial_only_beside_the_mod_root() {
 }
 
 #[test]
+fn a_root_and_the_folder_around_it_overlap_by_the_names_given() {
+    let files = [
+        ("W/Mod/livecpk/A/common/a.dds", "1"),
+        ("W/Mod/modules/m.lua", "return {}"),
+    ];
+    let (_, mut ws) = lab("imp-overlap-given");
+    let src = fresh("imp-overlap-given-src").join("Pack");
+    write_files(&src, &files);
+    let opt = Options {
+        roots: &["W/Mod", "W"],
+        ..Default::default()
+    };
+    let err = import(&mut ws, &src, opt).err().unwrap().to_string();
+    assert!(err.contains("the roots W/Mod and W overlap"), "{err}");
+}
+
+#[test]
 fn modules_load_in_the_order_the_readme_lists_them() {
     let (_, mut ws) = lab("imp-order");
     let src = fresh("imp-order-src").join("Scores");
