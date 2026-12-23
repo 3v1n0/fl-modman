@@ -1410,3 +1410,16 @@ fn an_archive_of_archives_made_on_a_mac_is_opened() {
     let done = import(&mut ws, &outer, Options::default()).unwrap();
     assert_eq!(done.kind.describe(), "Faces");
 }
+
+#[test]
+fn many_numbered_folders_are_listed_once_each() {
+    let (_, mut ws) = lab("faces-many");
+    let src = fresh("faces-many-src").join("Pack");
+    for n in 0..3000 {
+        fs::create_dir_all(src.join(format!("{}", 1_000_000 + n))).unwrap();
+    }
+    write_files(&src, &[("9999999/#Win/a.bin", "x")]);
+    let started = std::time::Instant::now();
+    import(&mut ws, &src, Options::default()).unwrap();
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+}

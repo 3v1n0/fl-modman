@@ -139,8 +139,11 @@ fn folders_below(dir: &Path, sub: &str) -> Vec<String> {
     let real = |p: &PathBuf| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
     let mut at = dir.to_path_buf();
     for part in sub.split('/') {
+        // The exact name first: listing the folder for each of many names would be quadratic.
+        let exact = at.join(part);
         let named = |e: &PathBuf| real(e) && file_name(e).eq_ignore_ascii_case(part);
-        match sorted(&at).unwrap_or_default().into_iter().find(named) {
+        let other = || sorted(&at).unwrap_or_default().into_iter().find(named);
+        match Some(exact).filter(real).or_else(other) {
             Some(next) => at = next,
             None => return Vec::new(),
         }

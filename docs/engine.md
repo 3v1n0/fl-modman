@@ -237,6 +237,9 @@ written by fl-modman. As with stadiums, the last kit mod of a team replaces ever
 A mod may still put the kit map file itself, as packs imported by older versions do (a Sider layout with
 `content/kits/map.txt` imports whole, as before): while such a mod is enabled the map is that mod's file, and a mod
 with `kit_map` rows is refused with "<mod> installs its own kit map: switch it off to install kits".
+A kit map the player made after `init`, in a game that had none, is not fl-modman's until a mod with `kit_map` rows is
+in the list: without one it is never planned, checked or deleted. A folder named like a file of the kit folder
+(`map.txt`) is installed as `team <id>`, and no put may go below a managed document's path.
 
 **Faces or kits in several folders** (a facepack with a folder per player, a league of team folders) import as one
 mod with no question, each folder a root (also with `--type faces` or `--type kits`). Notes and pictures beside
@@ -248,7 +251,7 @@ its team; with several slots, or inside the `livecpk/` folder of a Sider layout,
 
 **Archives in archives.** When the extracted archive holds only archives (zip, 7z, rar), notes, pictures and macOS metadata (`__MACOSX/`, `._*`), each inner
 archive is extracted into a folder of its name beside it and removed, one level down, at most 500. The inner archives
-share the limits of the outer one (64 GiB, 200,000 entries, counted with what is already unpacked) and get the same
+share the limits of the outer one (64 GiB, 200,000 entries: every archive is charged the entries and bytes it writes, folders and overwritten entries included) and get the same
 check for links. An archive that also holds mod files keeps its inner archives as files.
 
 **Choices and variants.** When import asks, it also works out what the player can pick: each candidate root, or the

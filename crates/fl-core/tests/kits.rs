@@ -296,3 +296,22 @@ fn a_kit_map_row_cannot_point_outside_the_kit_folder() {
     let err = import(&mut ws, &src, opt).err().unwrap().to_string();
     assert!(err.contains("must be inside the kit folder"), "{err}");
 }
+
+#[test]
+fn a_kit_folder_named_like_the_map_gets_another_name() {
+    let (_, mut ws) = lab_with_map("kits-mapname");
+    let src = source("kits-mapname", &kit("map.txt", "0197"));
+    let done = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!(rows(&ws, &done.id), ["197, \"team 197\""]);
+}
+
+#[test]
+fn a_map_the_player_made_after_init_is_left_alone_without_kit_mods() {
+    let (game, mut ws) = lab("kits-own-map");
+    write_files(&game, &[(MAP, "7, \"Mine\"\r\n")]);
+    ws.apply(&[], "nothing", true, true).unwrap();
+    assert_eq!(
+        fs::read_to_string(game.join(MAP)).unwrap(),
+        "7, \"Mine\"\r\n"
+    );
+}

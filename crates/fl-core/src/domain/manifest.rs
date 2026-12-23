@@ -94,6 +94,15 @@ impl Package {
                 "put on {p}: managed document or user file (use cpk_root / lua_module / map_teams)"
             ));
         }
+        let below = |p: &&String| {
+            let inside = |d: &&String| p.len() > d.len() && p.as_bytes()[d.len()] == b'/';
+            let docs = target.docs();
+            docs.iter()
+                .any(|d| inside(d) && p[..d.len()].eq_ignore_ascii_case(d))
+        };
+        if let Some(p) = puts.keys().find(below) {
+            return Err(format!("put on {p}: a managed document is no folder"));
+        }
         let mut hides = BTreeSet::new();
         for h in &manifest.hide {
             let p = target.resolve(h).map_err(|e| e.to_string())?;

@@ -46,8 +46,8 @@ impl Host for Native {
         super::fs::remove_path(to)?;
         fs::create_dir_all(to).map_err(io(to))?;
         let res = unpack(src, to, Limits::MOD)
-            .and_then(|()| check_extracted(to))
-            .and_then(|()| unpack_inner(to, Limits::MOD));
+            .and_then(|used| check_extracted(to).map(|()| used))
+            .and_then(|used| unpack_inner(to, Limits::MOD, used));
         if res.is_err() {
             let _ = fs::remove_dir_all(to);
         }
@@ -164,15 +164,16 @@ const PASSWORD: &str =
 /// none of them would be held to the limits.
 fn unopenable(src: &Path) -> crate::error::Error {
     let name = src.file_name().unwrap_or(src.as_os_str()).to_string_lossy();
+    let name = crate::workspace::import::printable(&name);
     input(format!(
         "could not open {name}: extract it with 7-Zip or WinRAR and add the folder"
     ))
 }
 
-/// zip, 7z and rar in process, held to `limits`; anything else, or an archive these cannot
-/// open, is refused.
-fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
-    let fail = |e: String| input(format!("{}: {e}", src.display()));
+/// zip, 7z and rar in process, held to `limits`; returns the entries and bytes it wrote.
+fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<(u64, u64)> {
+    let shown = crate::workspace::import::printable(&src.display().to_string());
+    let fail = |e: String| input(format!("{shown}: {e}"));
     match ext(&src.to_string_lossy()).as_str() {
         "zip" => {
             let file = fs::File::open(src).map_err(io(src))?;
@@ -187,8 +188,10 @@ fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
                     .size();
                 declared = declared.saturating_add(size);
             }
-            limits.check(zip.len() as u64, declared).map_err(fail)?;
-            zip.extract(to).map_err(|e| fail(e.to_string()))
+            let entries = zip.len() as u64;
+            limits.check(entries, declared).map_err(fail)?;
+            zip.extract(to).map_err(|e| fail(e.to_string()))?;
+            Ok((entries, declared))
         }
         "7z" => {
             use sevenz_rust2::Error as E;
@@ -206,6 +209,7 @@ fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
                 };
                 sevenz_rust2::default_entry_extract_fn(e, &mut r, dest)
             });
+            let unpacked = unpacked.map(|()| (entries, used));
             unpacked.map_err(|e| match e {
                 // Built without AES: an encrypted 7z (data or headers) names its AES coder.
                 E::UnsupportedCompressionMethod(m) if m == "AES256_SHA256" => fail(PASSWORD.into()),
@@ -216,7 +220,7 @@ fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
             })
         }
         "rar" => match unpack_rar(src, to, limits) {
-            RarOutcome::Done => Ok(()),
+            RarOutcome::Done => tree_size(to),
             RarOutcome::Password => Err(fail(PASSWORD.into())),
             RarOutcome::Refused(e) => Err(fail(e)),
             RarOutcome::Failed => Err(unopenable(src)),
@@ -228,19 +232,25 @@ fn unpack(src: &Path, to: &Path, limits: Limits) -> Result<()> {
 /// The most archives one archive may hold and still have them opened.
 const MAX_INNER: usize = 500;
 
-/// The bytes and files of the tree at `root`.
+/// The entries (files and folders) and the bytes of the tree at `root`.
 fn tree_size(root: &Path) -> Result<(u64, u64)> {
-    let (mut bytes, mut files) = (0u64, 0u64);
-    let mut count = |_: &str, _: &Path, m: &fs::Metadata| {
-        (bytes, files) = (bytes.saturating_add(m.len()), files + 1);
-        Ok(())
-    };
-    super::fs::walk_files(root, "", &mut count, &mut Vec::new())?;
-    Ok((bytes, files))
+    let (mut entries, mut bytes, mut open) = (0u64, 0u64, vec![root.to_path_buf()]);
+    while let Some(dir) = open.pop() {
+        for e in fs::read_dir(&dir).map_err(io(&dir))? {
+            let path = e.map_err(io(&dir))?.path();
+            let m = fs::symlink_metadata(&path).map_err(io(&path))?;
+            entries += 1;
+            match m.is_dir() {
+                true => open.push(path),
+                false => bytes = bytes.saturating_add(m.len()),
+            }
+        }
+    }
+    Ok((entries, bytes))
 }
 
 /// Opens the archives of a tree holding only archives (docs/engine.md, "Archives in archives").
-fn unpack_inner(root: &Path, limits: Limits) -> Result<()> {
+fn unpack_inner(root: &Path, limits: Limits, used: (u64, u64)) -> Result<()> {
     let (mut inner, mut other) = (Vec::new(), false);
     let mut sort = |rel: &str, p: &Path, _: &fs::Metadata| {
         let mac = rel.starts_with("__MACOSX/")
@@ -263,9 +273,11 @@ fn unpack_inner(root: &Path, limits: Limits) -> Result<()> {
             "the archive holds {n} archives, more than {MAX_INNER}; refused"
         )));
     }
-    let (mut bytes, mut entries) = tree_size(root)?;
+    // Each inner archive is charged what it wrote, also what it wrote twice.
+    let (mut entries, mut bytes) = used;
     for file in inner {
         let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let name = crate::workspace::import::printable(&name);
         let to = file.with_extension("");
         let taken = |_| input(format!("{name}: a folder of that name is beside it"));
         fs::create_dir(&to).map_err(taken)?;
@@ -273,9 +285,9 @@ fn unpack_inner(root: &Path, limits: Limits) -> Result<()> {
             bytes: limits.bytes.saturating_sub(bytes),
             entries: limits.entries.saturating_sub(entries),
         };
-        unpack(&file, &to, left).and_then(|()| check_extracted(&to))?;
-        let (b, n) = tree_size(&to)?;
-        (bytes, entries) = (bytes.saturating_add(b), entries + n);
+        let (n, b) = unpack(&file, &to, left)?;
+        check_extracted(&to)?;
+        (entries, bytes) = (entries.saturating_add(n), bytes.saturating_add(b));
         fs::remove_file(&file).map_err(io(&file))?;
     }
     Ok(())
@@ -472,7 +484,7 @@ mod tests {
             entries: 8,
         };
         let root = tree("fits");
-        unpack_inner(&root, roomy).unwrap();
+        unpack_inner(&root, roomy, (2, packed)).unwrap();
         assert_eq!(fs::read(root.join("Two/Mod/c.dds")).unwrap().len(), 100);
         assert!(!root.join("One.zip").exists());
         // The second no longer fits in what the first left.
@@ -480,18 +492,22 @@ mod tests {
             bytes: packed + 400,
             ..roomy
         };
-        let err = unpack_inner(&tree("bytes"), tight).unwrap_err().to_string();
+        let err = unpack_inner(&tree("bytes"), tight, (2, packed))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("unpacks to more than"), "{err}");
         let few = Limits {
             entries: 6,
             ..roomy
         };
-        let err = unpack_inner(&tree("entries"), few).unwrap_err().to_string();
+        let err = unpack_inner(&tree("entries"), few, (2, packed))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("entries"), "{err}");
         // A mod file beside them: nothing is opened.
         let mixed = tree("mixed");
         fs::write(mixed.join("a.dds"), "x").unwrap();
-        unpack_inner(&mixed, roomy).unwrap();
+        unpack_inner(&mixed, roomy, (3, packed)).unwrap();
         assert!(mixed.join("One.zip").exists() && !mixed.join("One").exists());
         fs::remove_dir_all(&d).unwrap();
     }

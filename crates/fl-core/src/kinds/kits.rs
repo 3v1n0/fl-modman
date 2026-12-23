@@ -16,7 +16,7 @@ impl ModKind for Kits {
         let id = team(root);
         // A name the kit server cannot read whole would be shared by other teams.
         let name = match (&id, folder_name(root.name)) {
-            (Ok(id), n) if n != root.name => format!("team {id}"),
+            (Ok(id), n) if n != root.name || is_map_file(&n) => format!("team {id}"),
             (_, n) => n,
         };
         let dir = format!("kits/{name}");
@@ -30,6 +30,11 @@ impl ModKind for Kits {
     fn describe(&self) -> &'static str {
         "Kits"
     }
+}
+
+/// Whether `name` is a file the kit folder already has.
+fn is_map_file(name: &str) -> bool {
+    ["map.txt", "map_comp.txt", "dummy.bin"].contains(&lower(name).as_str())
 }
 
 fn lower(name: &str) -> String {
