@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use fl_core::Choice;
 use fl_core::Error;
 use fl_core::catalog::Catalog;
-use fl_core::codec::map_teams::{MapTeams, Team};
+use fl_core::codec::map_teams::{MapTeams, Team, known};
 use fl_core::error::input;
 use fl_core::import::{Imported, Options, import, printable};
 use fl_core::manifest::Package;
@@ -27,9 +27,19 @@ pub enum Stage {
     Roots(Vec<Choice>),
     /// A stadium's team: those its name points at, then the named teams of the base rows.
     Teams(Vec<Team>, Vec<Team>),
+    /// The leagues of the team table: one opens its teams.
+    Leagues,
     /// A stadium's team id, typed.
     Team(NumPicker),
     Preview(Box<Imported>),
+}
+
+/// A row of the team list.
+#[derive(Clone, Copy)]
+enum Pick<'a> {
+    Team(&'a Team),
+    Leagues,
+    Typed,
 }
 
 pub struct Add {
@@ -62,13 +72,9 @@ impl Default for Add {
 pub fn team_stage(cache: Option<&Cache>, likely: Vec<Team>) -> Stage {
     let doc = cache.and_then(|c| c.base.docs.get(&c.t.map_teams));
     let teams = doc.map(|d| MapTeams::parse(&d.text).teams());
-    match teams.filter(|t| !t.is_empty()) {
-        Some(mut t) => {
-            t.retain(|t| !likely.contains(t));
-            Stage::Teams(likely, t)
-        }
-        None => Stage::Team(NumPicker::new(5, 0)),
-    }
+    let mut teams = teams.unwrap_or_default();
+    teams.retain(|t| !likely.contains(t));
+    Stage::Teams(likely, teams)
 }
 
 /// Whether the choices can import as one mod: no variants, none nested, parts or a livecpk pack.
@@ -240,31 +246,63 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             ui.heading("This is a stadium: which team plays there?");
             let mut picked = None;
             ui::body(ui, |ui| {
-                ui::card(ui, "Teams in map_teams.txt", |ui| {
-                    // The teams the name points at, the typed id, then every other team.
+                ui::card(ui, "Teams", |ui| {
+                    // The teams the name points at, the other ways to pick, then every other team.
                     let likely = likely
                         .iter()
-                        .map(|t| (Some(t), "matches the stadium's name"));
-                    let rows = likely.chain([(None, "a team not in the list")]);
-                    for (team, detail) in rows.chain(teams.iter().map(|t| (Some(t), ""))) {
-                        let label = match team {
-                            Some(t) => format!("{} ({}) - {}", t.name, t.id, t.stadium),
-                            None => "Type a team id".into(),
+                        .map(|t| (Pick::Team(t), "matches the stadium's name"));
+                    let other = [
+                        (Pick::Leagues, "every team of the game"),
+                        (Pick::Typed, "a team not in any list"),
+                    ];
+                    let rest = teams.iter().map(|t| (Pick::Team(t), ""));
+                    for (pick, detail) in likely.chain(other).chain(rest) {
+                        let label = match pick {
+                            Pick::Team(t) => format!("{} ({}) - {}", t.name, t.id, t.home()),
+                            Pick::Leagues => "Pick by league".into(),
+                            Pick::Typed => "Type a team id".into(),
                         };
-                        if Row::new(label, detail).nav(ui, &mut app.nav) {
-                            picked = Some(team.map(|t| t.id.clone()));
+                        if Row::new(printable(&label), detail).nav(ui, &mut app.nav) {
+                            picked = Some(match pick {
+                                Pick::Team(t) => Ok(t.id.clone()),
+                                Pick::Leagues => Err(Stage::Leagues),
+                                Pick::Typed => Err(Stage::Team(NumPicker::new(5, 0))),
+                            });
                         }
                     }
                 })
             });
             match picked {
-                Some(Some(id)) => start(app, Some(id)),
-                Some(None) => {
-                    app.add.stage = Stage::Team(NumPicker::new(5, 0));
+                Some(Ok(id)) => start(app, Some(id)),
+                Some(Err(stage)) => {
+                    app.add.stage = stage;
                     app.nav.reset();
                 }
                 None => app.add.stage = Stage::Teams(likely, teams),
             }
+        }
+        Stage::Leagues => {
+            ui.heading("Which league does the team play in?");
+            let teams = known();
+            let leagues: BTreeSet<&str> = teams.iter().map(|t| t.league.as_str()).collect();
+            let mut picked = None;
+            ui::body(ui, |ui| {
+                ui::card(ui, "Leagues", |ui| {
+                    for league in leagues {
+                        if Row::new(league, "").nav(ui, &mut app.nav) {
+                            picked = Some(league.to_string());
+                        }
+                    }
+                })
+            });
+            app.add.stage = match picked {
+                Some(league) => {
+                    app.nav.reset();
+                    let of = teams.into_iter().filter(|t| t.league == league);
+                    Stage::Teams(Vec::new(), of.collect())
+                }
+                None => Stage::Leagues,
+            };
         }
         Stage::Team(mut picker) => {
             ui.heading("This is a stadium: which team plays there?");

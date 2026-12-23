@@ -15,12 +15,7 @@ pub struct Choice {
 /// The teams a stadium's name points at, as the end of the needs-team message.
 fn likely(teams: &[crate::codec::map_teams::Team]) -> String {
     let team = |t: &crate::codec::map_teams::Team| {
-        format!(
-            "{} ({}, {})",
-            printable(&t.name),
-            t.id,
-            printable(&t.stadium)
-        )
+        format!("{} ({}, {})", printable(&t.name), t.id, printable(t.home()))
     };
     let teams: Vec<_> = teams.iter().map(team).collect();
     match teams.is_empty() {

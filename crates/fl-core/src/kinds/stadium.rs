@@ -1,7 +1,7 @@
 //! A Stadium Server stadium → `@stadiums/<name>/` + one `map_teams` row for `--team`.
 
 use super::*;
-use crate::codec::map_teams::{MapTeams, normalize_key};
+use crate::codec::map_teams::{MapTeams, Team, known, likely, normalize_key};
 
 pub struct Stadium;
 
@@ -29,25 +29,36 @@ impl ModKind for Stadium {
     }
 }
 
-/// `team, slot, name, folder`; the team is an id or a name from the base rows' comments; without
+/// `team, slot, name, folder`; the team is an id, or a name from the base rows or the table; without
 /// `--team id,slot` the slot is the one the mod's own
 /// `bg/stNNN` folders use, else the team's row in the base.
 fn row(root: &Root) -> Result<String> {
     let rows = root.base.docs.get(&root.t.map_teams);
     let map = rows.map(|d| MapTeams::parse(&d.text));
     let Some(team) = root.team else {
-        let likely = map.map(|m| m.likely(root.name)).unwrap_or_default();
-        return Err(Error::NeedsTeam(likely));
+        return Err(Error::NeedsTeam(likely(map.as_ref(), root.name)));
     };
     let (id, slot) = team.split_once(',').unwrap_or((team, ""));
     let rows = map.as_ref().map(MapTeams::rows).unwrap_or_default();
-    // A name (`--team Inter`) is looked up in the rows' comments.
+    // A name (`--team Inter`) is looked up in the rows' comments, then in the table.
     let named = map.as_ref().map(MapTeams::teams).unwrap_or_default();
     let named = named.into_iter().find(|t| t.name.eq_ignore_ascii_case(id.trim()));
     let id = match named {
         Some(t) => t.id,
         None if id.trim().parse::<u64>().is_err() => {
-            return Err(input(format!("no team named {id:?} in map_teams.txt: use its id")));
+            let same = |t: &Team| t.name.eq_ignore_ascii_case(id.trim());
+            let found: Vec<Team> = known().into_iter().filter(same).collect();
+            match found.as_slice() {
+                [team] => team.id.clone(),
+                [] => return Err(input(format!("no team named {id:?}: use its id"))),
+                several => {
+                    let ids = several.iter().map(|t| format!("{} ({})", t.id, t.league));
+                    let ids = ids.collect::<Vec<_>>().join(", ");
+                    return Err(input(format!(
+                        "several teams are named {id:?}, use the id: {ids}"
+                    )));
+                }
+            }
         }
         None => id.trim().to_string(),
     };

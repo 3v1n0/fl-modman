@@ -105,6 +105,36 @@ fn each_type_is_detected_through_wrapper_folders() {
 }
 
 #[test]
+fn a_stadium_finds_its_team_in_the_bundled_table() {
+    let (_, mut ws) = lab("imp-stadium-table");
+    let src = fresh("imp-stadium-table-src");
+    let files = [("Pisa_Romeo_Anconetani/stadium.fpk", "s")];
+    write_files(&src.join("pisa"), &files);
+    let err = import(&mut ws, &src.join("pisa"), Options::default());
+    let err = err.err().unwrap().to_string();
+    assert!(
+        err.ends_with("its name points at: Pisa (4241, Serie A Enilive)"),
+        "{err}"
+    );
+    // A team's name from the table works as its id.
+    import_dir(&mut ws, &src.join("pisa"), Some("pisa,009"));
+    let rows = &ws.packages().unwrap()["pisa"].manifest.map_teams;
+    assert_eq!(
+        rows,
+        &["4241, 009, Pisa_Romeo_Anconetani, Pisa_Romeo_Anconetani"]
+    );
+    // Two teams of one name: the error gives both ids.
+    write_files(&src.join("goodison"), &[("Goodison/stadium.fpk", "s")]);
+    let err = import(
+        &mut ws,
+        &src.join("goodison"),
+        team_opt(Some("Everton,009")),
+    );
+    let err = err.err().unwrap().to_string();
+    assert!(err.contains("177") && err.contains("2208"), "{err}");
+}
+
+#[test]
 fn stadium_slot_comes_from_the_base_row_or_must_be_given() {
     let (_, mut ws) = lab("imp-stadium");
     let src = fresh("imp-stadium-src");

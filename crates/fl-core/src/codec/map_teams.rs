@@ -26,8 +26,20 @@ pub struct Team {
     /// Normalized team id.
     pub id: String,
     pub name: String,
-    /// The row's stadium name (third field).
+    /// The row's stadium name (third field); empty for a team of the table.
     pub stadium: String,
+    /// The league in the target's table; empty for a team of the map.
+    pub league: String,
+}
+
+impl Team {
+    /// What tells this team from another of its name: its stadium in the map, else its league.
+    pub fn home(&self) -> &str {
+        match self.stadium.is_empty() {
+            true => &self.league,
+            false => &self.stadium,
+        }
+    }
 }
 
 impl MapTeams {
@@ -71,6 +83,7 @@ impl MapTeams {
                     id,
                     name: name.into(),
                     stadium,
+                    league: String::new(),
                 });
             }
         }
@@ -140,6 +153,37 @@ pub fn parse_row(text: &str) -> Option<Vec<String>> {
 }
 
 /// The lowercase words of a name that tell one stadium or team from another.
+/// The teams the target's table knows, by league: id, league and name.
+pub fn known() -> Vec<Team> {
+    const FL27: &str = include_str!("../../targets/fl27-teams.tsv");
+    let team = |line: &str| {
+        let mut fields = line.split('\t').map(String::from);
+        Some(Team {
+            id: fields.next()?,
+            league: fields.next()?,
+            name: fields.next()?,
+            stadium: String::new(),
+        })
+    };
+    FL27.lines().filter_map(team).collect()
+}
+
+/// The teams a stadium's name points at: rows of the map, then known teams it names whole.
+pub fn likely(map: Option<&MapTeams>, stadium: &str) -> Vec<Team> {
+    let hint = words(stadium);
+    let whole = |t: &Team| {
+        let name = words(&t.name);
+        !name.is_empty() && name.iter().all(|w| hint.contains(w))
+    };
+    let mut teams = map.map(|m| m.likely(stadium)).unwrap_or_default();
+    let known: Vec<_> = known().into_iter().filter(whole).collect();
+    let new = |k: &Team| teams.iter().all(|t| t.id != normalize_key(&k.id));
+    let known: Vec<_> = known.into_iter().filter(new).collect();
+    teams.extend(known);
+    teams.truncate(3);
+    teams
+}
+
 fn words(name: &str) -> Vec<String> {
     const COMMON: [&str; 12] = [
         "stadium", "stadion", "stadio", "estadio", "estádio", "stade", "arena", "park", "the",
@@ -212,6 +256,23 @@ mod tests {
     }
 
     #[test]
+    fn a_known_team_is_likely_only_when_its_whole_name_is_in_the_stadium_name() {
+        let names = |s: &str| {
+            likely(None, s)
+                .into_iter()
+                .map(|t| t.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("Pisa_Romeo_Anconetani_Edited"), ["Pisa"]);
+        assert_eq!(
+            names("Old Trafford 2026"),
+            [] as [&str; 0],
+            "not Newell's Old Boys"
+        );
+        assert_eq!(known().len(), 861);
+    }
+
+    #[test]
     fn teams_by_name_from_the_row_comments() {
         let text = "119,\t001,\tGiuseppe Meazza, Giuseppe Meazza\t# Inter\n\
                     7, 002, A, A\n\
@@ -221,6 +282,7 @@ mod tests {
             id: "119".into(),
             name: "Inter".into(),
             stadium: "Giuseppe Meazza".into(),
+            league: String::new(),
         };
         assert_eq!(
             teams,

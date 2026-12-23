@@ -51,8 +51,8 @@ enum Cmd {
         src: PathBuf,
         #[arg(long = "type")]
         kind: Option<Kind>,
-        /// Stadium team: <id>[,<slot>]; the slot defaults to the mod's bg/stNNN folders, then the
-        /// team's row in map_teams.txt
+        /// Stadium team: <id or name>[,<slot>]; the slot defaults to the mod's bg/stNNN folders,
+        /// then the team's row in map_teams.txt
         #[arg(long)]
         team: Option<String>,
         /// Mod root, relative to the archive; give it more than once to import roots side by

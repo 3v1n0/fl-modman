@@ -200,7 +200,13 @@ candidate, or asks with the candidate list. The output names the roots and says 
 **Team of a stadium.** Without `--team`, the refusal ends with up to three teams the stadium's folder name points at
 ("its name points at: Liverpool (103, Anfield)"): the named teams of the base `map_teams.txt` whose name or stadium
 shares a word with it, most shared words first. Words of fewer than three letters, digits and words every stadium has
-("stadium", "arena", "park") do not count. It is a suggestion: the team is never chosen without the player.
+("stadium", "arena", "park") do not count. After those come teams of the bundled table
+(`crates/fl-core/targets/fl27-teams.tsv`: id, league and name of 861 teams, compiled from community kitserver maps)
+whose whole name is in the folder name ("Pisa_Romeo_Anconetani" gives Pisa, 4241). `--team <name>` accepts a name from
+the base rows, then one from the table; a name two teams of the table share is refused with both ids. A team of the
+table has no stadium slot of its own: the slot comes from the mod's `bg/stNNN` folders, else `--team <name>,<slot>`.
+The table does not know stadium names ("Fratton Park" points at no team). It is a suggestion: the team is never chosen
+without the player.
 
 **Load order from the readme.** A guessed import reads the mod's `.txt` and `.md` files (the 32 nearest the top, 256 KB
 each at most) for `lua.module = "name"` lines. Modules the mod registers that those lines name come first, in the
