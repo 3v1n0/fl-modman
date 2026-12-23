@@ -26,7 +26,7 @@ fl-modman detect [--all]                 # candidates: game folders (FL_2027.exe
                                          # --all searches every drive (Windows) or home and the mount points (Linux)
 fl-modman init <game> [--prefix <pfx>]   # workspace + base snapshot
 export FL_MODMAN=<workspace>             # or pass -w <workspace> to every command below
-fl-modman import <archive|dir> [--type livecpk|lua|stadium|download|loose] [--team <id>[,<slot>]] [--root <path>]...
+fl-modman import <archive|dir> [--type livecpk|lua|stadium|download|loose] [--team <id|name>[,<slot>]] [--root <path>]...
                  [--manifest <mod.toml>]  # e.g. catalog/<id>/mod.toml instead of a generated one
                  [--update <id>]          # the new version of <id>: takes its place, <id> is switched off
 fl-modman list [--versions]              # position, on/off, id; --versions adds each mod's version
@@ -177,15 +177,60 @@ descends single wrapper folders, ignores readme/image files, and stops at the fi
 five types (Q7), case-insensitively, the most confident kind winning: `download/*.cpk` names present in the base →
 download; `.lua` files → lua module (every top-level `.lua` becomes a `lua.module`); a `stadium*` entry, or livecpk
 folders next to a Stadium Server `AddOn/` → stadium (needs `--team`, an id or a team name from the base rows' `# Name`
-comments; the slot defaults to the most frequent `bg/stNNN/`
+comments or the team table; the slot defaults to the most frequent `bg/stNNN/`
 folder in the mod, e.g. `model/bg/st009/`, then to the team's base `map_teams` row; import prints the row); a livecpk top folder (`targets/fl27.toml` `livecpk_dirs`) → livecpk; a `.dll`/`.asi` or a file named like a
-game-root file → loose. Otherwise it searches up to four levels below the folder where the single wrapper folders end (with `--type`, four levels below the archive top, so the wrapper folder stays the root); a candidate holding only documentation or media is dropped while another one exists; one candidate root is used (the output names it) only when everything beside it on the way down is documentation, media or the mod's own install scripts (`.txt .md .pdf .doc .docx .rtf .html .htm .url`, `.png .jpg .jpeg .gif .bmp .webp`, `.bat .cmd .ps1 .sh`, or folders of only those; fl-modman does what the scripts do), else import refuses, naming the candidate and the entries it would leave out and pointing to `--root` (repeatable) and `--manifest`; several fail with the candidates for `--root`, and none fails with the entries it saw (the first 8) and a pointer to `--type` and `catalog/EXCLUDED.md`; `--type` without `--root` then takes the folder the wrapper folders lead to. `--root` given more than once imports
+game-root file → loose. Otherwise it searches up to four levels below the folder where the single wrapper folders end (with `--type`, four levels below the archive top, so the wrapper folder stays the root); a candidate holding only documentation or media is dropped while another one exists; one candidate root is used (the output names it) only when everything beside it on the way down is documentation, media or the mod's own install scripts (`.txt .md .pdf .doc .docx .rtf .html .htm .url`, `.png .jpg .jpeg .gif .bmp .webp`, `.bat .cmd .ps1 .sh`, or folders of only those, or a video file `.mp4 .mkv .avi .mov .webm` lying there; fl-modman does what the scripts do), else import refuses, naming the candidate and the entries it would leave out and pointing to `--root` (repeatable) and `--manifest`; the parts of one Sider layout import together (next paragraph); other sets of several candidates fail with the candidates for `--root`, and none fails with the entries it saw (the first 8) and a pointer to `--type` and `catalog/EXCLUDED.md`; `--type` without `--root` then takes the folder the wrapper folders lead to. `--root` given more than once imports
 roots that do not overlap as one mod (e.g. `eFutsal/livecpk/efutsal` + `eFutsal/modules`): each root is laid out by its
 own kind and the `mod.toml` holds the union of their `put`, `cpk_root`, `lua_module` and `map_teams`, the shape of the
 catalog's multi-part mods (`catalog/referee-kit-server-2526/mod.toml`); two roots putting the same path are refused. `--team` on anything but a generated
 stadium manifest is an error. `--manifest` copies the given `mod.toml` instead of generating one; it must load against
 the payload as staged (every `put.from` matches a file; a folder of loose files is staged under `game/`), and when a `from` matches nothing the error lists the staged top folders. The mod is built in `staging/` and moved to `mods/` only once its
 `mod.toml` loads; it is enabled at the bottom of the list.
+
+**Sider layout.** Without `--root` or `--type`, candidates that are the parts of one Sider layout import together as one
+mod. The layout is one folder holding `modules/` (a Lua candidate), `livecpk/<name>/` folders (livecpk candidates) and
+`content/`, in any letter case, with at least two parts and at least one of `modules/` or `content/`; everything else in
+that folder and beside its wrapper folders must be documentation, media or a tutorial video. `content/` is copied whole
+to `SiderAddons/content/`, its top-level text and pictures included. It is not a layout, and import asks as before, when:
+a part is of another kind (a `.dll` in `modules/`, a `stadium*` name anywhere in `content/`), a livecpk folder is named like a layout
+folder, a layout folder appears in two spellings, a layout folder is a link, or only livecpk folders are there (they may
+be variants). If the layout does not build or load, import does what it did before the rule: it takes the single
+candidate, or asks with the candidate list. The output names the roots and says the install was guessed.
+
+**Team of a stadium.** Without `--team`, the refusal ends with up to three teams the stadium's folder name points at
+("its name points at: Liverpool (103, Anfield)"). First come the teams whose whole name is in the folder name, every
+word of it ("Pisa_Romeo_Anconetani" gives Pisa, 4241; "Manchester_Arena" does not give Manchester City): named teams
+of the base `map_teams.txt`, then teams of the bundled table. After them come the named teams of the base whose name
+or current stadium shares a word with the folder name, most shared words first; there, words of fewer than three
+letters, digits and words every stadium has ("stadium", "arena", "park") do not count. It is a suggestion: the team is
+never chosen without the player. `--team <name>` takes a name from the base rows (the first row of that name), then
+one from the table; a name two teams of the table share is refused with both ids. The slot comes from the mod's
+`bg/stNNN` folders, then from the team's base row, then from `--team <team>,<slot>`; with none of them import stops
+with `NeedsSlot` and the GUI asks for the slot. A folder name with `,` or `#` is refused: it would break the row.
+
+**The team table.** `crates/fl-core/targets/fl27-teams.tsv` has one team per line, tab-separated: id, league, name
+(861 teams, national teams under "National Teams"). It was derived on 2026-12-22 from a community kitserver team map
+(`<id>, "<league>\<name>"` lines) for a patch on the same base game; 79 ids were checked against the game's
+`map_teams.txt` and a second mod and all agreed, the others are unchecked. To refresh it, take such a map for FL27,
+keep the first line of each id, and write the three fields. The table does not know stadium names ("Fratton Park"
+points at no team).
+
+**Load order from the readme.** A guessed import that registers two or more Lua modules reads `.txt` and `.md` files
+for `lua.module = "name"` lines: the files beside the path from the top down to each root, then those inside the
+roots (32 files, 256 KB each at most, a file named `read*` first in its folder). Folders that are not picked, such as
+another variant, are not read. The modules those lines name trade places among themselves into the order written;
+every other module stays where it was, so a readme that names one module changes nothing. The lines add no module and
+remove none.
+
+**Choices and variants.** When import asks, it also works out what the player can pick: each candidate root, or the
+folder of a whole Sider layout (`EN/` holding `livecpk/<name>/` + `modules/`), which `--root EN` then imports with all
+its parts (a given `--root` folder that is no mod root itself is searched like an archive). A choice is a variant when at
+least half of the game files it replaces are replaced by another choice too, compared by the place in the game
+without letter case; for a livecpk folder that is the path inside it (its own name does not count, nor a readme or
+picture in it), also when loose files bring the folder. Names play no
+part: `Black/` and `Purple/` holding the same paths are variants, `Red/` and `Blue/` holding different ones are a pack.
+The choice on the other side of a variant is one too, and each stadium has a folder of its own. The message lists the variants after "these replace the same files, so pick one". Limit: variants are not
+grouped, so two separate sets of variants are listed together.
 
 **A file fl-modman does not know.** When neither the catalog nor a given `mod.toml` says how a mod installs, import
 installs it by its detected type and says the install was guessed: `Imported::notice` returns the lines the CLI

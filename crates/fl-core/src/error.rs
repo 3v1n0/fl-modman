@@ -2,6 +2,48 @@ use std::path::PathBuf;
 
 use crate::workspace::import::printable;
 
+/// One thing the player can pick when import cannot tell the mod root.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// The folder to pass as `--root`: a mod root, or the folder of a whole Sider layout.
+    pub root: String,
+    pub kinds: Vec<&'static str>,
+    /// Whether it replaces the same game files as another choice: variants, pick one.
+    pub variant: bool,
+}
+
+/// The teams a stadium's name points at, as the end of the needs-team message.
+fn likely(teams: &[crate::codec::map_teams::Team]) -> String {
+    let team = |t: &crate::codec::map_teams::Team| {
+        format!("{} ({}, {})", printable(&t.name), t.id, printable(t.home()))
+    };
+    let teams: Vec<_> = teams.iter().map(team).collect();
+    match teams.is_empty() {
+        true => String::new(),
+        false => format!("; its name points at: {}", teams.join("; ")),
+    }
+}
+
+/// The message of an ambiguous root: the candidates, and the variants among the choices.
+fn ambiguous(roots: &[(String, crate::kinds::Kind)], choices: &[Choice]) -> String {
+    let list = |r: &(String, crate::kinds::Kind)| format!("{} ({:?})", printable(&r.0), r.1);
+    let list: Vec<_> = roots.iter().map(list).collect();
+    let variants: Vec<_> = choices.iter().filter(|c| c.variant).collect();
+    let variants: Vec<_> = variants.iter().map(|c| printable(&c.root)).collect();
+    let pick = match variants.is_empty() {
+        true => String::new(),
+        false => format!(
+            "; these replace the same files, so pick one: {}",
+            variants.join(", ")
+        ),
+    };
+    format!(
+        "cannot tell the mod root (candidates: {}); re-run with --root <path in the archive> \
+         (repeat it to install several as one mod){pick}",
+        list.join(", ")
+    )
+}
+
 /// Input, manifest or I/O errors.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -34,11 +76,11 @@ pub enum Error {
     )]
     Drift(Vec<String>),
     /// Import could not tell the mod root: the candidate roots and their types.
-    #[error(
-        "cannot tell the mod root (candidates: {}); re-run with --root <path in the archive> (repeat it for parts of one mod)",
-        .0.iter().map(|(r, k)| format!("{} ({k:?})", printable(r))).collect::<Vec<_>>().join(", ")
-    )]
-    AmbiguousRoot(Vec<(String, crate::kinds::Kind)>),
+    #[error("{}", ambiguous(candidates, choices))]
+    AmbiguousRoot {
+        candidates: Vec<(String, crate::kinds::Kind)>,
+        choices: Vec<Choice>,
+    },
     /// Import found one candidate root, but other content beside it would be left out.
     #[error(
         "only {} looks like a mod root, but importing it would leave out: {}; re-run with \
@@ -56,8 +98,11 @@ pub enum Error {
     )]
     NoModContent(Vec<String>),
     /// Import of a stadium without a team.
-    #[error("a stadium needs --team <id>[,<slot>]")]
-    NeedsTeam,
+    #[error("a stadium needs --team <id>[,<slot>]{}", likely(.0))]
+    NeedsTeam(Vec<crate::codec::map_teams::Team>),
+    /// Import of a stadium whose team has no row to take the stadium slot from.
+    #[error("team {0} has no base row: use --team {0},<slot>")]
+    NeedsSlot(String),
     /// Import of a known file that is already mod `id` of the list (`on`: enabled).
     #[error("{name} {version} is already {}", match on {
         true => format!("installed ({id}). Nothing to do."),

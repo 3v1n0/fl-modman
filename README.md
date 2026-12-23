@@ -181,7 +181,8 @@ fl-modman update --tag v0.5.0 --yes       # install exactly that release (to go 
 ```
 
 Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]` (or the team name as in
-`map_teams.txt`, e.g. `--team Inter`). Without a slot, fl-modman takes the
+`map_teams.txt` or in the bundled table of 861 teams, e.g. `--team Inter`, `--team Portsmouth`). Without `--team`, the message names the teams the
+stadium's name points at, when a team or its current stadium shares a word with it. Without a slot, fl-modman takes the
 one the stadium's own `bg/stNNN` folders use, then the team's current stadium.
 All commands: `fl-modman --help` and [docs/engine.md](docs/engine.md).
 
@@ -320,7 +321,7 @@ This section is for an LLM or coding agent that has to add something to fl-modma
 **Add a mod to someone's setup.** Use the CLI, never copy files into the game yourself.
 
 1. `fl-modman import <archive|dir>`. zip, 7z and rar open in process. If it stops on two candidate roots, or on one that would leave other content out, pass
-   `--root <path inside the archive>` (twice for a livecpk folder and a Lua module that are one mod); if the kind is wrong, or it says no mod content was recognised, pass `--type livecpk|lua|stadium|download|loose`.
+   `--root <path inside the archive>` (repeat it to install several folders as one mod, e.g. every ball of a pack; when the message says some "replace the same files", they are variants, so pick one; a `livecpk/` + `modules/` + `content/` layout needs no `--root`); if the kind is wrong, or it says no mod content was recognised, pass `--type livecpk|lua|stadium|download|loose`.
    Stadiums need `--team <id>[,<slot>]`.
 2. If the mod needs `sider.ini` lines or a `map_teams.txt` entry, write a `mod.toml` with the skill in
    [skills/fl-modman-manifest/SKILL.md](skills/fl-modman-manifest/SKILL.md) and import with `--manifest <mod.toml>`.

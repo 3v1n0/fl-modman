@@ -5,6 +5,8 @@
 //! trimmed, and a line is a row only with at least four fields and a non-empty first field.
 //! Rows with the same team id form a set (exact duplicates skipped); Sider picks one at random.
 
+use std::sync::LazyLock;
+
 use super::{Eol, Line, dominant_eol, fix_terminators, join_lines, split_lines};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,14 +22,26 @@ pub struct Row {
     pub fields: Vec<String>,
 }
 
-/// A team named by a row's trailing comment (`119, 001, Giuseppe Meazza, ... # Inter`).
+/// A team: named by a map row's trailing comment (`# Inter`), or a row of the table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Team {
     /// Normalized team id.
     pub id: String,
     pub name: String,
-    /// The row's stadium name (third field).
+    /// The row's stadium name (third field); empty for a team of the table.
     pub stadium: String,
+    /// The league in the target's table; empty for a team of the map.
+    pub league: String,
+}
+
+impl Team {
+    /// What tells this team from another of its name: its stadium in the map, else its league.
+    pub fn home(&self) -> &str {
+        match self.stadium.is_empty() {
+            true => &self.league,
+            false => &self.stadium,
+        }
+    }
 }
 
 impl MapTeams {
@@ -71,6 +85,7 @@ impl MapTeams {
                     id,
                     name: name.into(),
                     stadium,
+                    league: String::new(),
                 });
             }
         }
@@ -126,11 +141,85 @@ pub fn parse_row(text: &str) -> Option<Vec<String>> {
     (fields.len() >= 4 && !fields[0].is_empty()).then_some(fields)
 }
 
+/// The teams the target's table knows, by league: id, league and name.
+pub fn known() -> &'static [Team] {
+    const FL27: &str = include_str!("../../targets/fl27-teams.tsv");
+    static KNOWN: LazyLock<Vec<Team>> = LazyLock::new(|| {
+        let team = |line: &str| {
+            let mut fields = line.split('\t');
+            Some(Team {
+                id: normalize_key(fields.next()?),
+                league: fields.next()?.into(),
+                name: fields.next()?.into(),
+                stadium: String::new(),
+            })
+        };
+        FL27.lines().filter_map(team).collect()
+    });
+    &KNOWN
+}
+
+/// How many teams a stadium's name may point at.
+const SUGGESTIONS: usize = 3;
+
+/// The teams a stadium's name points at: those it names whole, then map rows sharing a word.
+pub fn likely(map: Option<&MapTeams>, stadium: &str) -> Vec<Team> {
+    let (every, telling) = (all_words(stadium), words(stadium));
+    let whole = |t: &Team| {
+        let name = all_words(&t.name);
+        !name.is_empty() && name.iter().all(|w| every.contains(w))
+    };
+    let shared = |t: &Team| {
+        let own = words(&format!("{} {}", t.name, t.stadium));
+        telling.iter().filter(|w| own.contains(w)).count()
+    };
+    let rows = map.map(MapTeams::teams).unwrap_or_default();
+    let table = known().iter().filter(|k| rows.iter().all(|r| r.id != k.id));
+    let rows = rows.iter().map(|t| (whole(t), shared(t), t));
+    let table = table.map(|t| (whole(t), 0, t));
+    let mut teams: Vec<_> = rows.chain(table).filter(|t| t.0 || t.1 > 0).collect();
+    teams.sort_by_key(|t| std::cmp::Reverse((t.0, t.1)));
+    let best = teams.into_iter().take(SUGGESTIONS);
+    best.map(|t| t.2.clone()).collect()
+}
+
+/// Every word of a name, lowercase.
+fn all_words(name: &str) -> Vec<String> {
+    let words = name.split(|c: char| !c.is_alphabetic());
+    words
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// The lowercase words of a name that tell one stadium or team from another.
+fn words(name: &str) -> Vec<String> {
+    const COMMON: [&str; 12] = [
+        "stadium", "stadion", "stadio", "estadio", "estádio", "stade", "arena", "park", "the",
+        "edited", "and", "city",
+    ];
+    let telling = |w: &String| w.chars().count() >= 3 && !COMMON.contains(&w.as_str());
+    all_words(name).into_iter().filter(telling).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const FL26: &str = include_str!("../../../../tests/fixtures/fl26/map_teams.txt");
+
+    #[test]
+    fn likely_teams_share_a_telling_word_with_the_stadium_name() {
+        let names = |hint: &str| -> Vec<String> {
+            let teams = likely(Some(&MapTeams::parse(FL26)), hint);
+            teams.into_iter().map(|t| t.name).collect()
+        };
+        assert_eq!(names("Anfield_2026_Edited"), ["Liverpool"]);
+        assert_eq!(names("Stadio Olimpico by X"), ["Italy NT", "Lazio"]);
+        assert_eq!(names("Ajax new home"), ["Ajax"]);
+        // Words every stadium has, short words and digits point at no team.
+        assert!(names("The Park Stadium 26 v2").is_empty());
+    }
 
     #[test]
     fn fl26_shaped_round_trips() {
@@ -173,6 +262,46 @@ mod tests {
     }
 
     #[test]
+    fn a_known_team_is_likely_only_when_its_whole_name_is_in_the_stadium_name() {
+        let names = |s: &str| {
+            likely(None, s)
+                .into_iter()
+                .map(|t| t.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("Pisa_Romeo_Anconetani_Edited"), ["Pisa"]);
+        assert_eq!(
+            names("Old Trafford 2026"),
+            [] as [&str; 0],
+            "not Newell's Old Boys"
+        );
+        assert_eq!(
+            names("Manchester_Arena"),
+            [] as [&str; 0],
+            "not Manchester City"
+        );
+        assert_eq!(
+            names("Estadio Santa Laura"),
+            [] as [&str; 0],
+            "not Santa Fe"
+        );
+        assert_eq!(
+            names("Old_Trafford_Manchester_United"),
+            ["Manchester United"]
+        );
+        assert_eq!(names("Wembley England"), ["England"]);
+        assert_eq!(known().len(), 861);
+    }
+
+    #[test]
+    fn a_team_named_whole_comes_before_teams_that_share_a_word() {
+        let map = MapTeams::parse("1, 001, Roma Park, x # Lazio\n2, 002, Roma Dome, x # Juve\n");
+        let teams = likely(Some(&map), "Stadio Roma");
+        let names: Vec<_> = teams.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["Roma", "Juve", "Lazio"]);
+    }
+
+    #[test]
     fn teams_by_name_from_the_row_comments() {
         let text = "119,\t001,\tGiuseppe Meazza, Giuseppe Meazza\t# Inter\n\
                     7, 002, A, A\n\
@@ -182,6 +311,7 @@ mod tests {
             id: "119".into(),
             name: "Inter".into(),
             stadium: "Giuseppe Meazza".into(),
+            league: String::new(),
         };
         assert_eq!(
             teams,

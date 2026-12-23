@@ -44,7 +44,7 @@ impl Host for Native {
     /// Extracts into a fresh `to`, then rejects the result (and deletes it) if it holds a
     /// symlink or an entry that resolves outside `to`, before anything else reads it.
     fn extract(&self, src: &Path, to: &Path) -> Result<()> {
-        let _ = fs::remove_dir_all(to);
+        super::fs::remove_path(to)?;
         fs::create_dir_all(to).map_err(io(to))?;
         let res = unpack(src, to, Limits::MOD).and_then(|()| check_extracted(to));
         if res.is_err() {

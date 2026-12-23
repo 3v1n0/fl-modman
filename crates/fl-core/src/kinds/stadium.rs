@@ -1,7 +1,7 @@
 //! A Stadium Server stadium → `@stadiums/<name>/` + one `map_teams` row for `--team`.
 
 use super::*;
-use crate::codec::map_teams::{MapTeams, normalize_key};
+use crate::codec::map_teams::{MapTeams, Team, known, likely, normalize_key};
 
 pub struct Stadium;
 
@@ -29,37 +29,49 @@ impl ModKind for Stadium {
     }
 }
 
-/// `team, slot, name, folder`; the team is an id or a name from the base rows' comments; without
-/// `--team id,slot` the slot is the one the mod's own
-/// `bg/stNNN` folders use, else the team's row in the base.
+/// The `team, slot, name, folder` row of a stadium; how the team and slot are found: docs/engine.md.
 fn row(root: &Root) -> Result<String> {
-    let team = root.team.ok_or(Error::NeedsTeam)?;
-    let (id, slot) = team.split_once(',').unwrap_or((team, ""));
     let rows = root.base.docs.get(&root.t.map_teams);
     let map = rows.map(|d| MapTeams::parse(&d.text));
-    let rows = map.as_ref().map(MapTeams::rows).unwrap_or_default();
-    // A name (`--team Inter`) is looked up in the rows' comments.
-    let named = map.as_ref().map(MapTeams::teams).unwrap_or_default();
-    let named = named.into_iter().find(|t| t.name.eq_ignore_ascii_case(id.trim()));
-    let id = match named {
-        Some(t) => t.id,
-        None if id.trim().parse::<u64>().is_err() => {
-            return Err(input(format!("no team named {id:?} in map_teams.txt: use its id")));
-        }
-        None => id.trim().to_string(),
+    let Some(team) = root.team else {
+        return Err(Error::NeedsTeam(likely(map.as_ref(), root.name)));
     };
-    let id = id.as_str();
-    let slot = match (slot.trim(), rows.into_iter().find(|r| r.key == normalize_key(id))) {
+    if root.name.contains([',', '#']) {
+        let name = root.name;
+        return Err(input(format!("a stadium folder cannot have , or # in its name: {name:?}")));
+    }
+    let (team, slot) = team.split_once(',').unwrap_or((team, ""));
+    let id = team_id(map.as_ref(), team.trim())?;
+    let rows = map.as_ref().map(MapTeams::rows).unwrap_or_default();
+    let slot = match (slot.trim(), rows.into_iter().find(|r| r.key == normalize_key(&id))) {
         ("", _) if let Some(s) = bg_slot(root.files) => s,
         ("", Some(r)) => r.fields[1].clone(),
-        ("", None) => {
-            return Err(input(format!(
-                "team {id} has no base row: use --team {id},<slot>"
-            )));
-        }
+        ("", None) => return Err(Error::NeedsSlot(id)),
         (s, _) => s.into(),
     };
-    Ok(format!("{}, {slot}, {n}, {n}", id.trim(), n = root.name))
+    Ok(format!("{id}, {slot}, {n}, {n}", n = root.name))
+}
+
+/// The id `team` stands for: an id, the name of a map row (the first wins), or one of the table.
+fn team_id(map: Option<&MapTeams>, team: &str) -> Result<String> {
+    if team.parse::<u64>().is_ok() {
+        return Ok(team.to_string());
+    }
+    let same = |t: &&Team| t.name.eq_ignore_ascii_case(team);
+    let rows = map.map(MapTeams::teams).unwrap_or_default();
+    if let Some(row) = rows.iter().find(same) {
+        return Ok(row.id.clone());
+    }
+    let found: Vec<&Team> = known().iter().filter(same).collect();
+    match found.as_slice() {
+        [one] => Ok(one.id.clone()),
+        [] => Err(input(format!("no team named {team:?}: use its id"))),
+        several => {
+            let ids = several.iter().map(|t| format!("{} ({})", t.id, t.league));
+            let ids = ids.collect::<Vec<_>>().join(", ");
+            Err(input(format!("several teams are named {team:?}, use the id: {ids}")))
+        }
+    }
 }
 
 /// The most frequent `NNN` of a `bg/stNNN/` folder in the payload (the lowest on a tie): the

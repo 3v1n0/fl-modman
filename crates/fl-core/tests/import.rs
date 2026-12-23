@@ -104,6 +104,86 @@ fn each_type_is_detected_through_wrapper_folders() {
     );
 }
 
+/// Imports a stadium folder named `name` with `team`; the error text, or the `map_teams` rows.
+fn stadium(name: &str, team: Option<&str>) -> std::result::Result<Vec<String>, String> {
+    let tag = format!("imp-st-{name}-{}", team.unwrap_or("none"));
+    let tag = tag.to_lowercase().replace([' ', '_', ','], "-");
+    let (_, mut ws) = lab(&tag);
+    let src = fresh(&format!("{tag}-src")).join("s");
+    write_files(&src, &[(&format!("{name}/stadium.fpk"), "s")]);
+    let done = import(&mut ws, &src, team_opt(team)).map_err(|e| e.to_string())?;
+    Ok(ws.packages().unwrap()[&done.id].manifest.map_teams.clone())
+}
+
+#[test]
+fn a_stadium_named_after_a_team_of_the_table_gets_it_suggested() {
+    let err = stadium("Pisa_Romeo_Anconetani", None).unwrap_err();
+    assert!(
+        err.ends_with("its name points at: Pisa (4241, Serie A Enilive)"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_team_name_from_the_table_works_as_its_id() {
+    let rows = stadium("Pisa_Romeo_Anconetani", Some("pisa,009")).unwrap();
+    assert_eq!(
+        rows,
+        ["4241, 009, Pisa_Romeo_Anconetani, Pisa_Romeo_Anconetani"]
+    );
+    let rows = stadium("Nuevo Mirandilla", Some("Spain,006")).unwrap();
+    assert_eq!(rows, ["7, 006, Nuevo Mirandilla, Nuevo Mirandilla"]);
+}
+
+#[test]
+fn a_name_two_teams_of_the_table_share_is_refused_with_both_ids() {
+    let err = stadium("Goodison", Some("Everton,009")).unwrap_err();
+    let want = "several teams are named \"Everton\", use the id: 177 (Premier League), \
+                2208 (Campeonato Itau)";
+    assert_eq!(err, want);
+}
+
+#[test]
+fn a_stadium_folder_with_a_comma_in_its_name_is_refused() {
+    let err = stadium("Anfield, 5", Some("103")).unwrap_err();
+    assert!(err.contains("cannot have , or #"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mod_root_behind_a_link_is_refused() {
+    let (_, mut ws) = lab("imp-link-root");
+    let src = fresh("imp-link-root-src");
+    write_files(&src.join("outside"), &[("common/a.dds", "1")]);
+    std::fs::create_dir_all(src.join("mod")).unwrap();
+    std::os::unix::fs::symlink(src.join("outside"), src.join("mod/Kit")).unwrap();
+    let opt = Options {
+        roots: &["Kit"],
+        ..Default::default()
+    };
+    let err = import(&mut ws, &src.join("mod"), opt).err().unwrap();
+    assert!(err.to_string().contains("behind a link"), "{err}");
+    assert!(ws.packages().unwrap().is_empty());
+}
+
+#[test]
+fn a_team_without_a_row_or_a_slot_asks_for_the_slot() {
+    let (_, mut ws) = lab("imp-st-slot");
+    let src = fresh("imp-st-slot-src").join("s");
+    write_files(&src, &[("Fratton Park/stadium.fpk", "s")]);
+    let err = import(&mut ws, &src, team_opt(Some("Portsmouth")))
+        .err()
+        .unwrap();
+    assert!(
+        matches!(&err, fl_core::Error::NeedsSlot(id) if id == "4365"),
+        "{err}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "team 4365 has no base row: use --team 4365,<slot>"
+    );
+}
+
 #[test]
 fn stadium_slot_comes_from_the_base_row_or_must_be_given() {
     let (_, mut ws) = lab("imp-stadium");
@@ -112,7 +192,13 @@ fn stadium_slot_comes_from_the_base_row_or_must_be_given() {
     let err = import(&mut ws, &src.join("anfield"), Options::default())
         .err()
         .unwrap();
-    assert!(err.to_string().contains("--team"), "{err}");
+    let err = err.to_string();
+    assert!(err.contains("--team <id>"), "{err}");
+    // The stadium's name shares a word with a base row: that team is suggested.
+    assert!(
+        err.ends_with("its name points at: Liverpool (103, Anfield)"),
+        "{err}"
+    );
     let err = import(&mut ws, &src.join("anfield"), team_opt(Some("999")))
         .err()
         .unwrap();
@@ -217,12 +303,6 @@ fn a_livecpk_and_a_lua_module_side_by_side_import_as_one_mod() {
             ("eFutsal/modules/efutsal.ini", "x=1"),
         ],
     );
-    let err = import(&mut ws, &src, Options::default()).err().unwrap();
-    let err = err.to_string();
-    assert!(
-        err.contains("eFutsal/livecpk/efutsal (Livecpk), eFutsal/modules (Lua)"),
-        "{err}"
-    );
     // Overlapping roots are refused.
     let roots = ["eFutsal/livecpk", "eFutsal/livecpk/efutsal"];
     let opt = |roots| Options {
@@ -231,8 +311,8 @@ fn a_livecpk_and_a_lua_module_side_by_side_import_as_one_mod() {
     };
     let err = import(&mut ws, &src, opt(&roots)).err().unwrap();
     assert!(err.to_string().contains("overlap"), "{err}");
-    let roots = ["eFutsal/livecpk/efutsal", "eFutsal/modules"];
-    let m = import(&mut ws, &src, opt(&roots)).unwrap();
+    // The standard Sider layout needs no --root.
+    let m = import(&mut ws, &src, Options::default()).unwrap();
     assert_eq!(m.root, "eFutsal/livecpk/efutsal + eFutsal/modules");
     assert_eq!(
         m.files,
@@ -247,6 +327,494 @@ fn a_livecpk_and_a_lua_module_side_by_side_import_as_one_mod() {
     assert_eq!(pkg.manifest.lua_module, ["efutsal.lua"]);
     assert_eq!(pkg.manifest.put.len(), 2);
     assert_eq!(pkg.manifest.name.as_deref(), Some("eFutsal"));
+}
+
+#[test]
+fn a_sider_layout_imports_as_one_mod_without_roots() {
+    let (_, mut ws) = lab("imp-layout");
+    let src = fresh("imp-layout-src").join("Theme");
+    write_files(
+        &src,
+        &[
+            ("Theme/SiderAddons/livecpk/Theme/common/a.dds", "a"),
+            ("Theme/SiderAddons/livecpk/UIColors/common/b.dds", "b"),
+            ("Theme/SiderAddons/modules/theme.lua", "return {}"),
+            ("Theme/SiderAddons/content/theme/pic.png", "p"),
+            ("Theme/readme.txt", ""),
+            ("Theme/Tutorial.mp4", ""),
+        ],
+    );
+    let m = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/content/theme/pic.png",
+            "SiderAddons/livecpk/Theme/common/a.dds",
+            "SiderAddons/livecpk/UIColors/common/b.dds",
+            "SiderAddons/modules/theme.lua",
+        ]
+    );
+    assert!(m.guessed && m.root.contains(" + "), "{}", m.root);
+    let pkg = &ws.packages().unwrap()["theme"];
+    assert_eq!(
+        pkg.manifest.cpk_root,
+        [r".\livecpk\Theme", r".\livecpk\UIColors"]
+    );
+    assert_eq!(pkg.manifest.lua_module, ["theme.lua"]);
+    assert_eq!(pkg.manifest.name.as_deref(), Some("Theme"));
+}
+
+#[test]
+fn a_pack_of_folders_imports_as_one_mod_with_a_root_each() {
+    let (_, mut ws) = lab("imp-pack");
+    let src = fresh("imp-pack-src").join("Balls");
+    write_files(
+        &src,
+        &[
+            ("Balls/Red/common/x.dds", "a"),
+            ("Balls/Blue/common/y.dds", "b"),
+            ("Balls/tutorial.mp4", ""),
+        ],
+    );
+    let err = import(&mut ws, &src, Options::default()).err().unwrap();
+    let err = err.to_string();
+    assert!(err.contains("repeat it to install several"), "{err}");
+    let roots = ["Balls/Red", "Balls/Blue"];
+    let opt = Options {
+        roots: &roots,
+        ..Default::default()
+    };
+    let m = import(&mut ws, &src, opt).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/livecpk/Blue/common/y.dds",
+            "SiderAddons/livecpk/Red/common/x.dds",
+        ]
+    );
+}
+
+#[test]
+fn a_module_takes_the_content_folder_beside_it() {
+    let (_, mut ws) = lab("imp-layout-content");
+    let src = fresh("imp-layout-content-src").join("KitPos");
+    write_files(
+        &src,
+        &[
+            ("KitPos/sider/modules/kitpos.lua", "return {}"),
+            ("KitPos/sider/content/kitpos/map.txt", "m"),
+        ],
+    );
+    let m = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/content/kitpos/map.txt",
+            "SiderAddons/modules/kitpos.lua",
+        ]
+    );
+}
+
+/// The error of importing `files` as a folder named `name`, with no options.
+fn refused(name: &str, files: &[(&str, &str)]) -> String {
+    let (_, mut ws) = lab(&format!("imp-{name}"));
+    let src = fresh(&format!("imp-{name}-src")).join(name);
+    write_files(&src, files);
+    let err = import(&mut ws, &src, Options::default()).err();
+    assert!(ws.state.mods.is_empty(), "{name} was imported");
+    err.unwrap().to_string()
+}
+
+#[test]
+fn two_layouts_in_one_archive_still_ask() {
+    let files = [
+        ("EN/livecpk/Menu/common/a.dds", "a"),
+        ("EN/modules/menu.lua", "return {}"),
+        ("FR/livecpk/Menu/common/a.dds", "a"),
+        ("FR/modules/menu.lua", "return {}"),
+    ];
+    let err = refused("two-layouts", &files);
+    assert!(err.contains("cannot tell the mod root"), "{err}");
+}
+
+#[test]
+fn a_layout_with_other_content_beside_it_still_asks() {
+    let files = [
+        ("livecpk/Menu/common/a.dds", "a"),
+        ("modules/menu.lua", "return {}"),
+        ("extras/tool.bin", "x"),
+    ];
+    let err = refused("layout-extra", &files);
+    assert!(err.contains("cannot tell the mod root"), "{err}");
+}
+
+#[test]
+fn a_layout_part_of_the_wrong_kind_still_asks() {
+    let asks = |name: &str, files: &[(&str, &str)]| {
+        let err = refused(name, files);
+        let asked = err.contains("cannot tell the mod root") || err.contains("would leave out");
+        assert!(asked, "{name}: {err}");
+    };
+    // A program file where a module or a livecpk folder belongs would go to the game folder.
+    let cpk = ("livecpk/A/common/x.dds", "a");
+    asks("kind-dll-module", &[cpk, ("modules/hook.dll", "x")]);
+    let lua = ("modules/m.lua", "return {}");
+    asks("kind-dll-cpk", &[cpk, ("livecpk/gfx/dxgi.dll", "x"), lua]);
+    // A stadium needs its team, so it is never taken as plain content.
+    asks(
+        "kind-stadium",
+        &[lua, ("content/stadiums/Nou/common/a.bin", "x")],
+    );
+    let deep = ("content/a/b/c/d/stadium.fpk", "x");
+    asks("kind-stadium-deep", &[lua, deep]);
+    let nou = ("content/stadiums/Nou/s.fpk", "x");
+    asks("kind-stadium-lua", &[lua, ("content/init.lua", "x"), nou]);
+    // A livecpk folder named like a layout folder would mix with it in the package.
+    asks("kind-named", &[("livecpk/modules/common/x.dds", "a"), lua]);
+    // Livecpk folders alone may be variants of one mod.
+    let variants = [
+        ("livecpk/2K/common/x.dds", "a"),
+        ("livecpk/4K/common/x.dds", "a"),
+    ];
+    asks("kind-variants", &variants);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_layout_with_two_spellings_or_a_linked_folder_still_asks() {
+    let lua = ("modules/m.lua", "return {}");
+    let files = [lua, ("Content/k/a.bin", "a"), ("content/k/b.bin", "b")];
+    let err = refused("layout-spellings", &files);
+    assert!(err.contains("would leave out"), "{err}");
+    let (_, mut ws) = lab("imp-layout-link");
+    let root = fresh("imp-layout-link-src");
+    write_files(
+        &root,
+        &[("Mod/modules/m.lua", "return {}"), ("out/secret.key", "s")],
+    );
+    std::os::unix::fs::symlink(root.join("out"), root.join("Mod/content")).unwrap();
+    let err = import(&mut ws, &root.join("Mod"), Options::default()).err();
+    assert!(err.is_some() && ws.state.mods.is_empty(), "{err:?}");
+    // A linked `modules` or livecpk folder is no part either.
+    write_files(&root, &[("lua/m.lua", "x"), ("cpk/common/x.dds", "x")]);
+    for (name, file, link, to) in [
+        ("M1", "M1/content/k/a.bin", "M1/modules", "lua"),
+        ("M2", "M2/modules/m.lua", "M2/livecpk/A", "cpk"),
+    ] {
+        write_files(&root, &[(file, "x")]);
+        std::fs::create_dir_all(root.join(link).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(root.join(to), root.join(link)).unwrap();
+        let err = import(&mut ws, &root.join(name), Options::default()).err();
+        assert!(err.is_some() && ws.state.mods.is_empty(), "{name}: {err:?}");
+    }
+}
+
+#[test]
+fn a_layout_that_does_not_build_falls_back_to_what_import_did_before() {
+    // One candidate: it is imported alone, as before the layout rule.
+    let (_, mut ws) = lab("imp-layout-fallback");
+    let src = fresh("imp-layout-fallback-src").join("Map");
+    let files = [
+        ("modules/k.lua", "return {}"),
+        ("content/stadiums/map_teams.txt", ""),
+    ];
+    write_files(&src, &files);
+    let m = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!((m.root.as_str(), m.files.len()), ("modules", 1));
+    // Several candidates: the question, not the build error.
+    let files = [
+        ("livecpk/A/common/x.dds", "a"),
+        ("modules/k.lua", "return {}"),
+        ("content/stadiums/map_teams.txt", ""),
+    ];
+    let err = refused("layout-fallback-ask", &files);
+    assert!(err.contains("cannot tell the mod root"), "{err}");
+}
+
+#[test]
+fn content_of_a_layout_keeps_its_top_level_text_and_pictures() {
+    let (_, mut ws) = lab("imp-layout-raw");
+    let src = fresh("imp-layout-raw-src").join("Maps");
+    let files = [
+        ("modules/m.lua", "return {}"),
+        ("content/map.txt", "m"),
+        ("content/logo.png", "p"),
+    ];
+    write_files(&src, &files);
+    let m = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/content/logo.png",
+            "SiderAddons/content/map.txt",
+            "SiderAddons/modules/m.lua",
+        ]
+    );
+}
+
+#[test]
+fn a_video_is_a_tutorial_only_beside_the_mod_root() {
+    let files = [("Red/common/x.dds", "a"), ("Vid/common/y.mp4", "v")];
+    let err = refused("video-payload", &files);
+    assert!(err.contains("cannot tell the mod root"), "{err}");
+}
+
+#[test]
+fn a_root_and_the_folder_around_it_overlap_by_the_names_given() {
+    let files = [
+        ("W/Mod/livecpk/A/common/a.dds", "1"),
+        ("W/Mod/modules/m.lua", "return {}"),
+    ];
+    let (_, mut ws) = lab("imp-overlap-given");
+    let src = fresh("imp-overlap-given-src").join("Pack");
+    write_files(&src, &files);
+    let opt = Options {
+        roots: &["W/Mod", "W"],
+        ..Default::default()
+    };
+    let err = import(&mut ws, &src, opt).err().unwrap().to_string();
+    assert!(err.contains("the roots W/Mod and W overlap"), "{err}");
+}
+
+#[test]
+fn modules_load_in_the_order_the_readme_lists_them() {
+    let (_, mut ws) = lab("imp-order");
+    let src = fresh("imp-order-src").join("Scores");
+    let readme = "Lines to add to sider\r\n  lua.module = \"team-alias.lua\"\r\n\
+                  lua.module=\"Scoreboard.lua\"\r\nlua.module = \"missing.lua\"\r\n";
+    write_files(
+        &src,
+        &[
+            ("READ ME.txt", readme),
+            ("modules/Animation.lua", "return {}"),
+            ("modules/extra.lua", "return {}"),
+            ("modules/scoreboard.lua", "return {}"),
+            ("modules/team-alias.lua", "return {}"),
+        ],
+    );
+    import(&mut ws, &src, Options::default()).unwrap();
+    let pkg = &ws.packages().unwrap()["scores"];
+    // Listed modules trade places in the readme's order; the others stay where they were.
+    let want = [
+        "Animation.lua",
+        "extra.lua",
+        "team-alias.lua",
+        "scoreboard.lua",
+    ];
+    assert_eq!(pkg.manifest.lua_module, want);
+}
+
+#[test]
+fn the_readme_of_another_variant_does_not_order_the_modules() {
+    let (_, mut ws) = lab("imp-order-variant");
+    let src = fresh("imp-order-variant-src").join("Pack");
+    let line = |a: &str, b: &str| format!("lua.module = \"{a}.lua\"\nlua.module = \"{b}.lua\"\n");
+    let (en, fr) = (line("a", "b"), line("b", "a"));
+    let files = [
+        ("EN/readme.txt", en.as_str()),
+        ("EN/modules/a.lua", "return {}"),
+        ("EN/modules/b.lua", "return {}"),
+        ("FR/readme.txt", fr.as_str()),
+        ("FR/modules/a.lua", "return {}"),
+        ("FR/modules/b.lua", "return {}"),
+    ];
+    write_files(&src, &files);
+    let opt = Options {
+        roots: &["FR/modules"],
+        ..Default::default()
+    };
+    import(&mut ws, &src, opt).unwrap();
+    let pkg = &ws.packages().unwrap()["pack"];
+    assert_eq!(pkg.manifest.lua_module, ["b.lua", "a.lua"]);
+}
+
+#[test]
+fn a_readme_that_starts_with_a_byte_order_mark_keeps_its_first_line() {
+    let (_, mut ws) = lab("imp-order-bom");
+    let src = fresh("imp-order-bom-src").join("Cams");
+    let readme = "\u{feff}lua.module = \"b.lua\"\nlua.module = \"a.lua\"\n";
+    let files = [
+        ("readme.txt", readme),
+        ("modules/a.lua", "return {}"),
+        ("modules/b.lua", "return {}"),
+    ];
+    write_files(&src, &files);
+    import(&mut ws, &src, Options::default()).unwrap();
+    let pkg = &ws.packages().unwrap()["cams"];
+    assert_eq!(pkg.manifest.lua_module, ["b.lua", "a.lua"]);
+}
+
+#[test]
+fn modules_keep_their_order_without_lines_in_a_readme() {
+    let (_, mut ws) = lab("imp-order-none");
+    let src = fresh("imp-order-none-src").join("Cams");
+    let files = [
+        (
+            "readme.txt",
+            "copy the modules folder\n# lua.module = \"b.lua\"\n",
+        ),
+        ("modules/a.lua", "return {}"),
+        ("modules/b.lua", "return {}"),
+    ];
+    write_files(&src, &files);
+    import(&mut ws, &src, Options::default()).unwrap();
+    let pkg = &ws.packages().unwrap()["cams"];
+    assert_eq!(pkg.manifest.lua_module, ["a.lua", "b.lua"]);
+}
+
+/// The choices import offers for `files` as a folder named `name`: root, kinds, variant.
+fn offered(name: &str, files: &[(&str, &str)]) -> Vec<(String, String, bool)> {
+    let (_, mut ws) = lab(&format!("imp-{name}"));
+    let src = fresh(&format!("imp-{name}-src")).join(name);
+    write_files(&src, files);
+    let Err(fl_core::Error::AmbiguousRoot { choices, .. }) =
+        import(&mut ws, &src, Options::default())
+    else {
+        panic!("{name}: expected a question");
+    };
+    let row = |c: fl_core::Choice| (c.root, c.kinds.join("+"), c.variant);
+    choices.into_iter().map(row).collect()
+}
+
+#[test]
+fn folders_that_replace_the_same_files_are_variants_whatever_their_names() {
+    let files = [
+        ("Kit/Black/common/ref/a.dds", "1"),
+        ("Kit/Purple/common/ref/a.dds", "2"),
+        ("Kit/Bonus Ball/common/ball/b.dds", "3"),
+    ];
+    let got = offered("variants", &files);
+    let row = |root: &str, variant| (root.to_string(), "Livecpk".to_string(), variant);
+    let want = [
+        row("Kit/Black", true),
+        row("Kit/Bonus Ball", false),
+        row("Kit/Purple", true),
+    ];
+    assert_eq!(got, want);
+    let err = refused("variants-msg", &files);
+    assert!(
+        err.contains("replace the same files, so pick one: Kit/Black, Kit/Purple"),
+        "{err}"
+    );
+    // A pack shares no game file (a readme in each folder is none): no variants.
+    let pack = [
+        ("P/Red/common/r.dds", "1"),
+        ("P/Red/common/readme.txt", ""),
+        ("P/Red/common/preview.jpg", ""),
+        ("P/Blue/common/b.dds", "2"),
+        ("P/Blue/common/readme.txt", ""),
+        ("P/Blue/common/preview.jpg", ""),
+    ];
+    assert!(offered("pack-plain", &pack).iter().all(|c| !c.2));
+    assert!(!refused("pack-msg", &pack).contains("pick one"));
+}
+
+#[test]
+fn loose_packs_are_no_variants_for_sharing_a_readme_inside_a_livecpk_folder() {
+    let files = [
+        ("Red/red.dll", "r"),
+        ("Red/SiderAddons/livecpk/Red/common/red.dds", "r"),
+        ("Red/SiderAddons/livecpk/Red/common/readme.txt", "r"),
+        ("Red/SiderAddons/livecpk/Red/common/preview.jpg", "r"),
+        ("Blue/blue.dll", "b"),
+        ("Blue/SiderAddons/livecpk/Blue/common/blue.dds", "b"),
+        ("Blue/SiderAddons/livecpk/Blue/common/readme.txt", "b"),
+        ("Blue/SiderAddons/livecpk/Blue/common/preview.jpg", "b"),
+    ];
+    let rows = offered("var-loose-docs", &files);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|c| !c.2), "{rows:?}");
+}
+
+#[test]
+fn variants_are_marked_on_both_sides_and_never_against_themselves() {
+    let variants_of = |name: &str, files: &[(&str, &str)]| -> Vec<(String, bool)> {
+        let rows = offered(name, files);
+        rows.into_iter().map(|c| (c.0, c.2)).collect()
+    };
+    let r = |root: &str, variant| (root.to_string(), variant);
+    // The small one shares all it has; the big one is its variant too.
+    let files = [
+        ("Lite/common/a.dds", "1"),
+        ("Full/common/a.dds", "2"),
+        ("Full/common/b.dds", "2"),
+        ("Full/common/c.dds", "2"),
+    ];
+    assert_eq!(
+        variants_of("var-sides", &files),
+        [r("Full", true), r("Lite", true)]
+    );
+    // Two livecpk folders of one layout share a path: the layout is no variant of itself.
+    let files = [
+        ("EN/livecpk/A/common/x.dds", "1"),
+        ("EN/livecpk/B/common/x.dds", "2"),
+        ("EN/modules/m.lua", "return {}"),
+        ("Bonus/common/ball.dds", "3"),
+    ];
+    assert_eq!(
+        variants_of("var-self", &files),
+        [r("Bonus", false), r("EN", false)]
+    );
+    // Three files each, one in common: under half, so a pack.
+    let files = [
+        ("A/common/x.dds", "1"),
+        ("A/common/a1.dds", "1"),
+        ("A/common/a2.dds", "1"),
+        ("B/common/x.dds", "2"),
+        ("B/common/b1.dds", "2"),
+        ("B/common/b2.dds", "2"),
+    ];
+    assert_eq!(
+        variants_of("var-under-half", &files),
+        [r("A", false), r("B", false)]
+    );
+    // A Lua module and loose files that place the same module are variants.
+    let files = [
+        ("Lite/modules/cam.lua", "return {}"),
+        ("Full/dxgi.dll", "MZ"),
+        ("Full/SiderAddons/modules/cam.lua", "return {}"),
+    ];
+    let got = variants_of("var-kinds", &files);
+    assert!(got.len() == 2 && got.iter().all(|c| c.1), "{got:?}");
+    // Two stadiums have a folder each.
+    let files = [("Camp Nou/stadium.fpk", "1"), ("Anfield/stadium.fpk", "2")];
+    assert_eq!(
+        variants_of("var-stadiums", &files),
+        [r("Anfield", false), r("Camp Nou", false)]
+    );
+}
+
+#[test]
+fn whole_layouts_are_offered_as_one_choice_each_and_import_by_their_folder() {
+    let files = [
+        ("EN/livecpk/Menu/common/a.dds", "en"),
+        ("EN/modules/menu.lua", "return {}"),
+        ("EN/content/menu/t.txt", "en"),
+        ("FR/livecpk/Menu/common/a.dds", "fr"),
+        ("FR/modules/menu.lua", "return {}"),
+    ];
+    let got = offered("layouts", &files);
+    let want = [
+        ("EN".to_string(), "Livecpk+Lua+Content".to_string(), true),
+        ("FR".to_string(), "Livecpk+Lua".to_string(), true),
+    ];
+    assert_eq!(got, want);
+    let (_, mut ws) = lab("imp-layouts-pick");
+    let src = fresh("imp-layouts-pick-src").join("Menu");
+    write_files(&src, &files);
+    let opt = Options {
+        roots: &["EN"],
+        ..Default::default()
+    };
+    let m = import(&mut ws, &src, opt).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/content/menu/t.txt",
+            "SiderAddons/livecpk/Menu/common/a.dds",
+            "SiderAddons/modules/menu.lua",
+        ]
+    );
 }
 
 /// A RAR5 archive of `files`, written at test time (no third-party archives in the repo).
@@ -601,8 +1169,8 @@ fn a_lone_candidate_beside_other_mod_content_is_refused() {
         &src,
         &[
             ("modules/FooA.lua", "x"),
-            ("content/FooA/data.bin", "d"),
-            ("content/FooA/tex.dds", "t"),
+            ("extras/FooA/data.bin", "d"),
+            ("extras/FooA/tex.dds", "t"),
         ],
     );
     let err = import(&mut ws, &src, Options::default())
@@ -610,7 +1178,7 @@ fn a_lone_candidate_beside_other_mod_content_is_refused() {
         .expect("a partial import must be refused")
         .to_string();
     assert!(err.contains("modules"), "{err}");
-    assert!(err.contains("content/"), "{err}");
+    assert!(err.contains("extras/"), "{err}");
     assert!(err.contains("--root") && err.contains("mod.toml"), "{err}");
     assert!(!ws.dir.join("mods/laya").exists());
 }

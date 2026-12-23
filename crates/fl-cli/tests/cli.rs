@@ -529,12 +529,14 @@ fn a_known_archive_is_recognised_updated_in_place_and_listed_with_its_version() 
         "{out}"
     );
 
-    // The built-in catalog does not know this archive: imported by detection, as before.
+    // The built-in catalog does not know this archive: imported by detection, as a guess.
     let other = root.join("Other.zip");
     fs::copy(v2, &other).unwrap();
     let (ok, out) = fl(&root, &["-w", ws, "import", other.to_str().unwrap()]);
     assert!(
-        !ok && out.contains("cannot tell the mod root") && !out.contains("This is"),
+        ok && out.contains("imported other")
+            && out.contains("it guessed")
+            && !out.contains("This is"),
         "{out}"
     );
     let (ok, out) = fl(&root, &["import", "--help"]);
