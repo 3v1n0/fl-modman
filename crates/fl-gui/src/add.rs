@@ -77,7 +77,14 @@ fn can_combine(choices: &[Choice]) -> bool {
     let nested = |a: &Choice| choices.iter().any(|b| inside(&a.root, &b.root));
     let pack = same_kind(choices) && choices[0].kinds == ["Livecpk"] && distinct(name);
     let free = !choices.iter().any(|c| c.rival || nested(c));
-    choices.len() > 1 && free && (distinct(|c| c.kinds.join("+")) || pack)
+    // Parts of one mod: no kind comes twice.
+    let kinds: Vec<_> = choices.iter().flat_map(|c| &c.kinds).collect();
+    let parts = kinds
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        == kinds.len();
+    choices.len() > 1 && free && (parts || pack)
 }
 
 /// Whether every choice is of one kind: a pack or variants, not the parts of one mod.
@@ -359,6 +366,11 @@ mod tests {
             "top"
         );
         assert!(!can_combine(&[c("e/modules", lua, false)]));
+        let two_lua = [
+            c("New", &["Livecpk", "Lua"], false),
+            c("Old/modules", lua, false),
+        ];
+        assert!(!can_combine(&two_lua), "two Lua sets");
         assert_eq!(
             detail(&c("EN", &["Livecpk", "Lua"], false)),
             "Livecpk + Lua"

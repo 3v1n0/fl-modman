@@ -506,10 +506,52 @@ fn folders_that_replace_the_same_files_are_variants_whatever_their_names() {
         err.contains("replace the same files, so pick one: Kit/Black, Kit/Purple"),
         "{err}"
     );
-    // A pack shares nothing: no variants, and the message does not mention them.
-    let pack = [("P/Red/common/r.dds", "1"), ("P/Blue/common/b.dds", "2")];
+    // A pack shares no game file (a readme in each folder is none): no variants.
+    let pack = [
+        ("P/Red/common/r.dds", "1"),
+        ("P/Red/common/readme.txt", ""),
+        ("P/Blue/common/b.dds", "2"),
+        ("P/Blue/common/readme.txt", ""),
+    ];
     assert!(offered("pack-plain", &pack).iter().all(|c| !c.2));
     assert!(!refused("pack-msg", &pack).contains("pick one"));
+}
+
+#[test]
+fn variants_are_marked_on_both_sides_and_never_against_themselves() {
+    let rivals = |name: &str, files: &[(&str, &str)]| -> Vec<(String, bool)> {
+        let rows = offered(name, files);
+        rows.into_iter().map(|c| (c.0, c.2)).collect()
+    };
+    let r = |root: &str, rival| (root.to_string(), rival);
+    // The small one shares all it has; the big one is its variant too.
+    let files = [
+        ("Lite/common/a.dds", "1"),
+        ("Full/common/a.dds", "2"),
+        ("Full/common/b.dds", "2"),
+        ("Full/common/c.dds", "2"),
+    ];
+    assert_eq!(
+        rivals("var-sides", &files),
+        [r("Full", true), r("Lite", true)]
+    );
+    // Two livecpk folders of one layout share a path: the layout is no variant of itself.
+    let files = [
+        ("EN/livecpk/A/common/x.dds", "1"),
+        ("EN/livecpk/B/common/x.dds", "2"),
+        ("EN/modules/m.lua", "return {}"),
+        ("Bonus/common/ball.dds", "3"),
+    ];
+    assert_eq!(
+        rivals("var-self", &files),
+        [r("Bonus", false), r("EN", false)]
+    );
+    // Two stadiums have a folder each.
+    let files = [("Camp Nou/stadium.fpk", "1"), ("Anfield/stadium.fpk", "2")];
+    assert_eq!(
+        rivals("var-stadiums", &files),
+        [r("Anfield", false), r("Camp Nou", false)]
+    );
 }
 
 #[test]

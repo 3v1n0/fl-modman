@@ -253,15 +253,17 @@ fn choices(top: &Path, found: &[(String, Kind)]) -> Result<Vec<Choice>> {
             .push(c.clone());
     }
     // Each choice with the game files it replaces.
-    let mut out: Vec<(Choice, Vec<String>)> = Vec::new();
-    let files = |dir: &Path, kind: &str| -> Vec<String> {
-        // A livecpk folder's name is its own; what it replaces is the path inside it.
-        let prefix = if kind == "Livecpk" { "" } else { kind };
+    let mut out: Vec<(Choice, BTreeSet<String>)> = Vec::new();
+    let files = |dir: &Path, kind: &str| -> BTreeSet<String> {
+        // A livecpk folder replaces the paths inside it; a stadium has a folder of its own.
+        let prefix = match kind {
+            "Livecpk" => String::new(),
+            "Stadium" => lower(&file_name(dir)),
+            _ => kind.into(),
+        };
         let files = payload(dir, kind == "Content").unwrap_or_default();
-        files
-            .iter()
-            .map(|f| format!("{prefix}/{}", lower(f)))
-            .collect()
+        let game = files.iter().filter(|f| !TEXT.contains(&ext(f).as_str()));
+        game.map(|f| format!("{prefix}/{}", lower(f))).collect()
     };
     for (root, members) in units {
         let layout = match members[0].0 != root {
@@ -304,10 +306,19 @@ fn choices(top: &Path, found: &[(String, Kind)]) -> Result<Vec<Choice>> {
         *users.entry(f).or_default() += 1;
     }
     // Variants: at least half of what a choice replaces, another choice replaces too.
-    let rival = |files: &Vec<String>| {
-        let shared = files.iter().filter(|f| users[f.as_str()] > 1).count();
-        shared > 0 && shared * 2 >= files.len()
+    let shared = |f: &&String| users[f.as_str()] > 1;
+    let half = |files: &BTreeSet<String>| {
+        let n = files.iter().filter(shared).count();
+        n > 0 && n * 2 >= files.len()
     };
+    let contested: BTreeSet<&String> = out
+        .iter()
+        .filter(|c| half(&c.1))
+        .flat_map(|c| &c.1)
+        .collect();
+    // The other side of a variant is one too, however much more it holds.
+    let rival =
+        |files: &BTreeSet<String>| files.iter().any(|f| shared(&f) && contested.contains(f));
     let rivals: Vec<bool> = out.iter().map(|c| rival(&c.1)).collect();
     let choices = out.into_iter().zip(rivals);
     Ok(choices
@@ -378,7 +389,11 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
         }
     } else if !found.is_empty() {
         found.sort_by(|a, b| a.0.cmp(&b.0));
-        let choices = choices(top, &found)?;
+        // With a given type the roots mean something else: no choices to suggest.
+        let choices = match kind {
+            None => choices(top, &found)?,
+            Some(_) => Vec::new(),
+        };
         Err(Error::AmbiguousRoot(found, choices))
     } else if kind.is_some() {
         Ok(reached)
@@ -399,6 +414,11 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
 const DOCS: [&str; 19] = [
     "txt", "md", "pdf", "doc", "docx", "rtf", "html", "htm", "url", "png", "jpg", "jpeg", "gif",
     "bmp", "webp", "bat", "cmd", "ps1", "sh",
+];
+
+/// Text a mod ships beside its files at any depth: never a game file.
+const TEXT: [&str; 9] = [
+    "txt", "md", "pdf", "doc", "docx", "rtf", "html", "htm", "url",
 ];
 
 /// Video files: a tutorial when one lies beside a mod root, payload anywhere else.
