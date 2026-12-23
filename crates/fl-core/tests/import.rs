@@ -104,34 +104,84 @@ fn each_type_is_detected_through_wrapper_folders() {
     );
 }
 
+/// Imports a stadium folder named `name` with `team`; the error text, or the `map_teams` rows.
+fn stadium(name: &str, team: Option<&str>) -> std::result::Result<Vec<String>, String> {
+    let tag = format!("imp-st-{name}-{}", team.unwrap_or("none"));
+    let tag = tag.to_lowercase().replace([' ', '_', ','], "-");
+    let (_, mut ws) = lab(&tag);
+    let src = fresh(&format!("{tag}-src")).join("s");
+    write_files(&src, &[(&format!("{name}/stadium.fpk"), "s")]);
+    let done = import(&mut ws, &src, team_opt(team)).map_err(|e| e.to_string())?;
+    Ok(ws.packages().unwrap()[&done.id].manifest.map_teams.clone())
+}
+
 #[test]
-fn a_stadium_finds_its_team_in_the_bundled_table() {
-    let (_, mut ws) = lab("imp-stadium-table");
-    let src = fresh("imp-stadium-table-src");
-    let files = [("Pisa_Romeo_Anconetani/stadium.fpk", "s")];
-    write_files(&src.join("pisa"), &files);
-    let err = import(&mut ws, &src.join("pisa"), Options::default());
-    let err = err.err().unwrap().to_string();
+fn a_stadium_named_after_a_team_of_the_table_gets_it_suggested() {
+    let err = stadium("Pisa_Romeo_Anconetani", None).unwrap_err();
     assert!(
         err.ends_with("its name points at: Pisa (4241, Serie A Enilive)"),
         "{err}"
     );
-    // A team's name from the table works as its id.
-    import_dir(&mut ws, &src.join("pisa"), Some("pisa,009"));
-    let rows = &ws.packages().unwrap()["pisa"].manifest.map_teams;
+}
+
+#[test]
+fn a_team_name_from_the_table_works_as_its_id() {
+    let rows = stadium("Pisa_Romeo_Anconetani", Some("pisa,009")).unwrap();
     assert_eq!(
         rows,
-        &["4241, 009, Pisa_Romeo_Anconetani, Pisa_Romeo_Anconetani"]
+        ["4241, 009, Pisa_Romeo_Anconetani, Pisa_Romeo_Anconetani"]
     );
-    // Two teams of one name: the error gives both ids.
-    write_files(&src.join("goodison"), &[("Goodison/stadium.fpk", "s")]);
-    let err = import(
-        &mut ws,
-        &src.join("goodison"),
-        team_opt(Some("Everton,009")),
+    let rows = stadium("Nuevo Mirandilla", Some("Spain,006")).unwrap();
+    assert_eq!(rows, ["7, 006, Nuevo Mirandilla, Nuevo Mirandilla"]);
+}
+
+#[test]
+fn a_name_two_teams_of_the_table_share_is_refused_with_both_ids() {
+    let err = stadium("Goodison", Some("Everton,009")).unwrap_err();
+    let want = "several teams are named \"Everton\", use the id: 177 (Premier League), \
+                2208 (Campeonato Itau)";
+    assert_eq!(err, want);
+}
+
+#[test]
+fn a_stadium_folder_with_a_comma_in_its_name_is_refused() {
+    let err = stadium("Anfield, 5", Some("103")).unwrap_err();
+    assert!(err.contains("cannot have , or #"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mod_root_behind_a_link_is_refused() {
+    let (_, mut ws) = lab("imp-link-root");
+    let src = fresh("imp-link-root-src");
+    write_files(&src.join("outside"), &[("common/a.dds", "1")]);
+    std::fs::create_dir_all(src.join("mod")).unwrap();
+    std::os::unix::fs::symlink(src.join("outside"), src.join("mod/Kit")).unwrap();
+    let opt = Options {
+        roots: &["Kit"],
+        ..Default::default()
+    };
+    let err = import(&mut ws, &src.join("mod"), opt).err().unwrap();
+    assert!(err.to_string().contains("behind a link"), "{err}");
+    assert!(ws.packages().unwrap().is_empty());
+}
+
+#[test]
+fn a_team_without_a_row_or_a_slot_asks_for_the_slot() {
+    let (_, mut ws) = lab("imp-st-slot");
+    let src = fresh("imp-st-slot-src").join("s");
+    write_files(&src, &[("Fratton Park/stadium.fpk", "s")]);
+    let err = import(&mut ws, &src, team_opt(Some("Portsmouth")))
+        .err()
+        .unwrap();
+    assert!(
+        matches!(&err, fl_core::Error::NeedsSlot(id) if id == "4365"),
+        "{err}"
     );
-    let err = err.err().unwrap().to_string();
-    assert!(err.contains("177") && err.contains("2208"), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "team 4365 has no base row: use --team 4365,<slot>"
+    );
 }
 
 #[test]
@@ -544,14 +594,54 @@ fn modules_load_in_the_order_the_readme_lists_them() {
     );
     import(&mut ws, &src, Options::default()).unwrap();
     let pkg = &ws.packages().unwrap()["scores"];
-    // Listed modules first, in the readme's order; the others keep theirs.
+    // Listed modules trade places in the readme's order; the others stay where they were.
     let want = [
-        "team-alias.lua",
-        "scoreboard.lua",
         "Animation.lua",
         "extra.lua",
+        "team-alias.lua",
+        "scoreboard.lua",
     ];
     assert_eq!(pkg.manifest.lua_module, want);
+}
+
+#[test]
+fn the_readme_of_another_variant_does_not_order_the_modules() {
+    let (_, mut ws) = lab("imp-order-variant");
+    let src = fresh("imp-order-variant-src").join("Pack");
+    let line = |a: &str, b: &str| format!("lua.module = \"{a}.lua\"\nlua.module = \"{b}.lua\"\n");
+    let (en, fr) = (line("a", "b"), line("b", "a"));
+    let files = [
+        ("EN/readme.txt", en.as_str()),
+        ("EN/modules/a.lua", "return {}"),
+        ("EN/modules/b.lua", "return {}"),
+        ("FR/readme.txt", fr.as_str()),
+        ("FR/modules/a.lua", "return {}"),
+        ("FR/modules/b.lua", "return {}"),
+    ];
+    write_files(&src, &files);
+    let opt = Options {
+        roots: &["FR/modules"],
+        ..Default::default()
+    };
+    import(&mut ws, &src, opt).unwrap();
+    let pkg = &ws.packages().unwrap()["pack"];
+    assert_eq!(pkg.manifest.lua_module, ["b.lua", "a.lua"]);
+}
+
+#[test]
+fn a_readme_that_starts_with_a_byte_order_mark_keeps_its_first_line() {
+    let (_, mut ws) = lab("imp-order-bom");
+    let src = fresh("imp-order-bom-src").join("Cams");
+    let readme = "\u{feff}lua.module = \"b.lua\"\nlua.module = \"a.lua\"\n";
+    let files = [
+        ("readme.txt", readme),
+        ("modules/a.lua", "return {}"),
+        ("modules/b.lua", "return {}"),
+    ];
+    write_files(&src, &files);
+    import(&mut ws, &src, Options::default()).unwrap();
+    let pkg = &ws.packages().unwrap()["cams"];
+    assert_eq!(pkg.manifest.lua_module, ["b.lua", "a.lua"]);
 }
 
 #[test]
@@ -572,7 +662,7 @@ fn modules_keep_their_order_without_lines_in_a_readme() {
     assert_eq!(pkg.manifest.lua_module, ["a.lua", "b.lua"]);
 }
 
-/// The choices import offers for `files` as a folder named `name`: root, kinds, rival.
+/// The choices import offers for `files` as a folder named `name`: root, kinds, variant.
 fn offered(name: &str, files: &[(&str, &str)]) -> Vec<(String, String, bool)> {
     let (_, mut ws) = lab(&format!("imp-{name}"));
     let src = fresh(&format!("imp-{name}-src")).join(name);
@@ -594,7 +684,7 @@ fn folders_that_replace_the_same_files_are_variants_whatever_their_names() {
         ("Kit/Bonus Ball/common/ball/b.dds", "3"),
     ];
     let got = offered("variants", &files);
-    let row = |root: &str, rival| (root.to_string(), "Livecpk".to_string(), rival);
+    let row = |root: &str, variant| (root.to_string(), "Livecpk".to_string(), variant);
     let want = [
         row("Kit/Black", true),
         row("Kit/Bonus Ball", false),
@@ -620,12 +710,29 @@ fn folders_that_replace_the_same_files_are_variants_whatever_their_names() {
 }
 
 #[test]
+fn loose_packs_are_no_variants_for_sharing_a_readme_inside_a_livecpk_folder() {
+    let files = [
+        ("Red/red.dll", "r"),
+        ("Red/SiderAddons/livecpk/Red/common/red.dds", "r"),
+        ("Red/SiderAddons/livecpk/Red/common/readme.txt", "r"),
+        ("Red/SiderAddons/livecpk/Red/common/preview.jpg", "r"),
+        ("Blue/blue.dll", "b"),
+        ("Blue/SiderAddons/livecpk/Blue/common/blue.dds", "b"),
+        ("Blue/SiderAddons/livecpk/Blue/common/readme.txt", "b"),
+        ("Blue/SiderAddons/livecpk/Blue/common/preview.jpg", "b"),
+    ];
+    let rows = offered("var-loose-docs", &files);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|c| !c.2), "{rows:?}");
+}
+
+#[test]
 fn variants_are_marked_on_both_sides_and_never_against_themselves() {
-    let rivals = |name: &str, files: &[(&str, &str)]| -> Vec<(String, bool)> {
+    let variants_of = |name: &str, files: &[(&str, &str)]| -> Vec<(String, bool)> {
         let rows = offered(name, files);
         rows.into_iter().map(|c| (c.0, c.2)).collect()
     };
-    let r = |root: &str, rival| (root.to_string(), rival);
+    let r = |root: &str, variant| (root.to_string(), variant);
     // The small one shares all it has; the big one is its variant too.
     let files = [
         ("Lite/common/a.dds", "1"),
@@ -634,7 +741,7 @@ fn variants_are_marked_on_both_sides_and_never_against_themselves() {
         ("Full/common/c.dds", "2"),
     ];
     assert_eq!(
-        rivals("var-sides", &files),
+        variants_of("var-sides", &files),
         [r("Full", true), r("Lite", true)]
     );
     // Two livecpk folders of one layout share a path: the layout is no variant of itself.
@@ -645,7 +752,7 @@ fn variants_are_marked_on_both_sides_and_never_against_themselves() {
         ("Bonus/common/ball.dds", "3"),
     ];
     assert_eq!(
-        rivals("var-self", &files),
+        variants_of("var-self", &files),
         [r("Bonus", false), r("EN", false)]
     );
     // Three files each, one in common: under half, so a pack.
@@ -658,7 +765,7 @@ fn variants_are_marked_on_both_sides_and_never_against_themselves() {
         ("B/common/b2.dds", "2"),
     ];
     assert_eq!(
-        rivals("var-under-half", &files),
+        variants_of("var-under-half", &files),
         [r("A", false), r("B", false)]
     );
     // A Lua module and loose files that place the same module are variants.
@@ -667,12 +774,12 @@ fn variants_are_marked_on_both_sides_and_never_against_themselves() {
         ("Full/dxgi.dll", "MZ"),
         ("Full/SiderAddons/modules/cam.lua", "return {}"),
     ];
-    let got = rivals("var-kinds", &files);
+    let got = variants_of("var-kinds", &files);
     assert!(got.len() == 2 && got.iter().all(|c| c.1), "{got:?}");
     // Two stadiums have a folder each.
     let files = [("Camp Nou/stadium.fpk", "1"), ("Anfield/stadium.fpk", "2")];
     assert_eq!(
-        rivals("var-stadiums", &files),
+        variants_of("var-stadiums", &files),
         [r("Anfield", false), r("Camp Nou", false)]
     );
 }

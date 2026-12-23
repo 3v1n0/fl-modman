@@ -100,6 +100,9 @@ pub enum Error {
     /// Import of a stadium without a team.
     #[error("a stadium needs --team <id>[,<slot>]{}", likely(.0))]
     NeedsTeam(Vec<crate::codec::map_teams::Team>),
+    /// Import of a stadium whose team has no row to take the stadium slot from.
+    #[error("team {0} has no base row: use --team {0},<slot>")]
+    NeedsSlot(String),
     /// Import of a known file that is already mod `id` of the list (`on`: enabled).
     #[error("{name} {version} is already {}", match on {
         true => format!("installed ({id}). Nothing to do."),

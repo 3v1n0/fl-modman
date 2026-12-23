@@ -82,8 +82,9 @@ installed (base)" card opens with A, one row per item).
    another and they are of different kinds (a livecpk folder and a Lua module) or are livecpk folders with distinct names (a pack of balls or kits), and none replaces the same game files as another, "Both (one mod)" or "All (one mod)" comes first and imports them together. A whole Sider layout is one row (`EN`, "Livecpk + Lua"). Folders that replace the same files are variants: their rows say "replaces the same files as another: pick one" and no "All" is offered; a stadium asks its team from a list by name
    ("Inter (119) - Giuseppe Meazza", from the comments of the base `map_teams.txt` rows, sorted by name), or "Type a
    team id" for the numeric picker. Teams the stadium's name points at come first, marked "matches the stadium's
-   name", so the first row is the best guess. "Pick by league" opens the leagues of the bundled team table, then the
-   teams of the one picked ("Pisa (4241) - Serie A Enilive").
+   name". "Pick by league" opens the leagues of the bundled team table, then the
+   teams of the one picked ("Pisa (4241) - Serie A Enilive"). When the team has no row in `map_teams.txt` and the mod
+   has no `bg/stNNN` folder, a three-digit picker asks which stadium slot the mod replaces.
 4. **History**: generations newest first (note, age, mods); A on a row or "Go back to this" (the last focused
    row) rolls back after a confirm.
 5. **Game settings**: the `settings.dat` fields (Left/Right or A cycle a value; the UDP port uses the numeric

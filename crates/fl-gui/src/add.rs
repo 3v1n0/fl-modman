@@ -25,19 +25,23 @@ use crate::widgets::{Browser, NumPicker};
 pub enum Stage {
     Browse,
     Roots(Vec<Choice>),
-    /// A stadium's team: those its name points at, then the named teams of the base rows.
-    Teams(Vec<Team>, Vec<Team>),
+    /// A stadium's team: those its name points at, then the teams of the base rows or of a league.
+    Teams {
+        suggested: Vec<Team>,
+        others: Vec<Team>,
+    },
     /// The leagues of the team table: one opens its teams.
     Leagues,
     /// A stadium's team id, typed.
     Team(NumPicker),
+    /// The stadium slot, typed, for a team id that has no row to take it from.
+    Slot(String, NumPicker),
     Preview(Box<Imported>),
 }
 
-/// A row of the team list.
-#[derive(Clone, Copy)]
-enum Pick<'a> {
-    Team(&'a Team),
+/// What a row of the team list picks: a team id, or another way to choose.
+enum Pick {
+    Team(String),
     Leagues,
     Typed,
 }
@@ -68,13 +72,21 @@ impl Default for Add {
     }
 }
 
-/// The team question of a stadium: the named teams of the base, else the id picker.
+/// The team question of a stadium: the suggested teams, then the named teams of the base.
 pub fn team_stage(cache: Option<&Cache>, likely: Vec<Team>) -> Stage {
     let doc = cache.and_then(|c| c.base.docs.get(&c.t.map_teams));
     let teams = doc.map(|d| MapTeams::parse(&d.text).teams());
     let mut teams = teams.unwrap_or_default();
     teams.retain(|t| !likely.contains(t));
-    Stage::Teams(likely, teams)
+    Stage::Teams {
+        suggested: likely,
+        others: teams,
+    }
+}
+
+/// The slot question of a stadium whose team `id` has no base row.
+pub fn slot_stage(id: String) -> Stage {
+    Stage::Slot(id, NumPicker::new(3, 1))
 }
 
 /// Whether the choices can import as one mod: no variants, none nested, parts or a livecpk pack.
@@ -191,7 +203,7 @@ fn preview(app: &mut App, ui: &mut Ui, m: &Imported) -> Option<bool> {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let editing = matches!(&app.add.stage, Stage::Team(p) if p.editing);
+    let editing = matches!(&app.add.stage, Stage::Team(p) | Stage::Slot(_, p) if p.editing);
     let browsing = matches!(app.add.stage, Stage::Browse);
     let cancel = !browsing && !editing && app.nav.take(Action::Back);
     match std::mem::replace(&mut app.add.stage, Stage::Browse) {
@@ -242,49 +254,48 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 None => app.add.stage = Stage::Roots(roots),
             }
         }
-        Stage::Teams(likely, teams) => {
+        Stage::Teams { suggested, others } => {
             ui.heading("This is a stadium: which team plays there?");
+            let row = |t: &Team, detail| {
+                let label = format!("{} ({}) - {}", t.name, t.id, t.home());
+                (label, detail, Pick::Team(t.id.clone()))
+            };
+            // The teams the name points at, the other ways to pick, then every other team.
+            let mut rows: Vec<(String, &str, Pick)> = Vec::new();
+            rows.extend(
+                suggested
+                    .iter()
+                    .map(|t| row(t, "matches the stadium's name")),
+            );
+            let leagues = "every team of the game";
+            rows.push(("Pick by league".into(), leagues, Pick::Leagues));
+            rows.push(("Type a team id".into(), "a team in no list", Pick::Typed));
+            rows.extend(others.iter().map(|t| row(t, "")));
             let mut picked = None;
             ui::body(ui, |ui| {
                 ui::card(ui, "Teams", |ui| {
-                    // The teams the name points at, the other ways to pick, then every other team.
-                    let likely = likely
-                        .iter()
-                        .map(|t| (Pick::Team(t), "matches the stadium's name"));
-                    let other = [
-                        (Pick::Leagues, "every team of the game"),
-                        (Pick::Typed, "a team not in any list"),
-                    ];
-                    let rest = teams.iter().map(|t| (Pick::Team(t), ""));
-                    for (pick, detail) in likely.chain(other).chain(rest) {
-                        let label = match pick {
-                            Pick::Team(t) => format!("{} ({}) - {}", t.name, t.id, t.home()),
-                            Pick::Leagues => "Pick by league".into(),
-                            Pick::Typed => "Type a team id".into(),
-                        };
+                    for (label, detail, pick) in rows {
                         if Row::new(printable(&label), detail).nav(ui, &mut app.nav) {
-                            picked = Some(match pick {
-                                Pick::Team(t) => Ok(t.id.clone()),
-                                Pick::Leagues => Err(Stage::Leagues),
-                                Pick::Typed => Err(Stage::Team(NumPicker::new(5, 0))),
-                            });
+                            picked = Some(pick);
                         }
                     }
                 })
             });
-            match picked {
-                Some(Ok(id)) => start(app, Some(id)),
-                Some(Err(stage)) => {
-                    app.add.stage = stage;
-                    app.nav.reset();
+            let next = match picked {
+                Some(Pick::Team(id)) => return start(app, Some(id)),
+                Some(Pick::Leagues) => Stage::Leagues,
+                Some(Pick::Typed) => Stage::Team(NumPicker::new(5, 0)),
+                None => {
+                    app.add.stage = Stage::Teams { suggested, others };
+                    return;
                 }
-                None => app.add.stage = Stage::Teams(likely, teams),
-            }
+            };
+            app.add.stage = next;
+            app.nav.reset();
         }
         Stage::Leagues => {
             ui.heading("Which league does the team play in?");
-            let teams = known();
-            let leagues: BTreeSet<&str> = teams.iter().map(|t| t.league.as_str()).collect();
+            let leagues: BTreeSet<&str> = known().iter().map(|t| t.league.as_str()).collect();
             let mut picked = None;
             ui::body(ui, |ui| {
                 ui::card(ui, "Leagues", |ui| {
@@ -298,8 +309,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             app.add.stage = match picked {
                 Some(league) => {
                     app.nav.reset();
-                    let of = teams.into_iter().filter(|t| t.league == league);
-                    Stage::Teams(Vec::new(), of.collect())
+                    let of = known().iter().filter(|t| t.league == league);
+                    Stage::Teams {
+                        suggested: Vec::new(),
+                        others: of.cloned().collect(),
+                    }
                 }
                 None => Stage::Leagues,
             };
@@ -317,6 +331,24 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 start(app, Some(team.to_string()));
             } else {
                 app.add.stage = Stage::Team(picker);
+            }
+        }
+        Stage::Slot(team, mut picker) => {
+            ui.heading("Which stadium slot does it replace?");
+            ui::body(ui, |ui| {
+                ui::card(
+                    ui,
+                    "Stadium slot (the NNN its readme or bg/stNNN names)",
+                    |ui| {
+                        picker.ui(ui, &mut app.nav);
+                    },
+                )
+            });
+            let label = format!("Import for slot {:03}", picker.value());
+            if ui::actions(ui, &mut app.nav, &[&label]).is_some() {
+                start(app, Some(format!("{team},{:03}", picker.value())));
+            } else {
+                app.add.stage = Stage::Slot(team, picker);
             }
         }
         Stage::Preview(m) => match preview(app, ui, &m) {

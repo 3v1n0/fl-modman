@@ -82,12 +82,28 @@ pub fn place(src: &Path, dst: &Path, link: bool) -> Result<()> {
 /// or the folder tree. A missing `p` is not an error.
 pub fn remove_path(p: &Path) -> Result<()> {
     let r = match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        Ok(m) if m.is_dir() => fs::remove_dir_all(p).or_else(|_| remove_deep(p)),
         Ok(_) => fs::remove_file(p),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => Err(e),
     };
     r.map_err(io(p))
+}
+
+/// Removes a folder tree by path, for one nested deeper than the open files allowed at once.
+fn remove_deep(root: &Path) -> io::Result<()> {
+    let (mut open, mut dirs) = (vec![root.to_path_buf()], Vec::new());
+    while let Some(dir) = open.pop() {
+        let entries: Vec<_> = fs::read_dir(&dir)?.collect::<io::Result<_>>()?;
+        for path in entries.iter().map(fs::DirEntry::path) {
+            match fs::symlink_metadata(&path)?.is_dir() {
+                true => open.push(path),
+                false => fs::remove_file(&path)?,
+            }
+        }
+        dirs.push(dir);
+    }
+    dirs.iter().rev().try_for_each(fs::remove_dir)
 }
 
 /// `fs::canonicalize` without the `\\?\` prefix Windows adds to a drive path: a verbatim path

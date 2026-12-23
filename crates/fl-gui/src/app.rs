@@ -373,6 +373,7 @@ impl App {
             Err(Error::NeedsTeam(likely)) => {
                 self.add.stage = add::team_stage(self.cache.as_deref(), likely)
             }
+            Err(Error::NeedsSlot(team)) => self.add.stage = add::slot_stage(team),
             Err(e) => self.error(e.to_string()),
         }
         self.refresh();

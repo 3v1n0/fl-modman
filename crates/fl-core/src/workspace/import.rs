@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use super::Workspace;
 use super::index::write_index;
 use crate::HOST;
-use crate::adapters::fs::{sha256_file, walk_files};
+use crate::adapters::fs::{remove_path, sha256_file, walk_files};
 use crate::base::Snapshot;
 use crate::build::{Conflict, build};
 use crate::catalog::{Catalog, Loader, Release};
@@ -315,8 +315,8 @@ fn replaced_files(dir: &Path, kind: Kind) -> Vec<String> {
         },
     };
     // A livecpk holds no readme or preview picture: those shared by a pack are no game file.
-    let beside = |f: &String| kind == "Livecpk" && NOT_CPK.contains(&ext(f).as_str());
-    files.filter(|f| !beside(f)).map(place).collect()
+    let beside = |f: &String| f.starts_with("cpk/") && NOT_CPK.contains(&ext(f).as_str());
+    files.map(place).filter(|f| !beside(f)).collect()
 }
 
 /// Which choices are variants: at least half of what one replaces, another replaces too.
@@ -336,12 +336,36 @@ fn variants(replaced: &[BTreeSet<String>]) -> Vec<bool> {
     replaced.iter().map(variant).collect()
 }
 
-/// The `lua.module` names the mod's text files list, lowercase, in the order written.
-fn listed_modules(top: &Path) -> Vec<String> {
-    let (mut names, mut read) = (Vec::new(), 0);
-    // Shallow folders first: the readme sits near the top.
-    let mut dirs = std::collections::VecDeque::from([(top.to_path_buf(), 0)]);
+/// The modules of `wanted` (lowercase) that the text files of the roots list, in the order written.
+fn listed_modules(top: &Path, roots: &[PathBuf], wanted: &BTreeSet<String>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for file in readmes(top, roots) {
+        let bytes = fs::read(&file).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        for name in text.lines().filter_map(module_line) {
+            if wanted.contains(&name) && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+/// The text files a mod's notes are in: beside the path down to each root, then inside it.
+fn readmes(top: &Path, roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut dirs = std::collections::VecDeque::new();
+    for root in roots {
+        let above = root.ancestors().skip(1).take_while(|a| a.starts_with(top));
+        dirs.extend(above.map(|a| (a.to_path_buf(), SEARCH_DEPTH)));
+        dirs.push_back((root.clone(), 0));
+    }
     while let Some((dir, depth)) = dirs.pop_front() {
+        if !seen.insert((dir.clone(), depth >= SEARCH_DEPTH)) {
+            continue;
+        }
+        let mut here = Vec::new();
         for e in sorted(&dir).unwrap_or_default() {
             let Ok(m) = fs::symlink_metadata(&e) else {
                 continue;
@@ -349,25 +373,22 @@ fn listed_modules(top: &Path) -> Vec<String> {
             let text = ["txt", "md"].contains(&ext(&file_name(&e)).as_str());
             if m.is_dir() && depth < SEARCH_DEPTH {
                 dirs.push_back((e, depth + 1));
-            } else if m.is_file() && text && m.len() <= README_MAX && read < READMES_MAX {
-                read += 1;
-                let bytes = fs::read(&e).unwrap_or_default();
-                let text = String::from_utf8_lossy(&bytes);
-                let listed = text.lines().filter_map(module_line);
-                listed.for_each(|n| {
-                    if !names.contains(&n) {
-                        names.push(n)
-                    }
-                });
+            } else if m.is_file() && text && m.len() <= README_MAX {
+                here.push(e);
             }
         }
+        // A file named like a readme is read before a changelog or a credits file.
+        here.sort_by_key(|f| !lower(&file_name(f)).starts_with("read"));
+        files.extend(here);
     }
-    names
+    files.truncate(READMES_MAX);
+    files
 }
 
 /// The module a `lua.module = "name"` line names, lowercase.
 fn module_line(line: &str) -> Option<String> {
-    let value = line.trim().strip_prefix("lua.module")?.trim_start();
+    let line = line.trim_start_matches('\u{feff}').trim();
+    let value = line.strip_prefix("lua.module")?.trim_start();
     let name = value.strip_prefix('=')?.trim_start().strip_prefix('"')?;
     name.split_once('"').map(|(name, _)| lower(name))
 }
@@ -486,16 +507,12 @@ fn beside(p: &Path) -> Result<bool> {
 
 /// Whether `p` is a documentation or media file, or a folder holding only such files.
 fn is_doc(p: &Path) -> Result<bool> {
-    let m = fs::symlink_metadata(p).map_err(io(p))?;
-    if m.is_file() {
-        let name = p.file_name().unwrap_or_default().to_string_lossy();
-        return Ok(DOCS.contains(&ext(&name).as_str()));
-    }
-    if !m.is_dir() {
-        return Ok(false);
-    }
-    for e in fs::read_dir(p).map_err(io(p))? {
-        if !is_doc(&e.map_err(io(p))?.path())? {
+    let mut open = vec![p.to_path_buf()];
+    while let Some(p) = open.pop() {
+        let m = fs::symlink_metadata(&p).map_err(io(&p))?;
+        if m.is_dir() {
+            open.extend(sorted(&p)?);
+        } else if !m.is_file() || !DOCS.contains(&ext(&file_name(&p)).as_str()) {
             return Ok(false);
         }
     }
@@ -759,6 +776,14 @@ fn stage(
     let (t, team) = (&ws.t, opt.team);
     let (mut found, mut copies, mut manifests) = (Vec::new(), Vec::new(), Vec::new());
     for (dir, placed) in dirs.iter().zip(placed) {
+        // A link below the folder given would bring files from outside it.
+        let below = dir.ancestors().take_while(|a| *a != top);
+        if below.into_iter().any(|a| a.is_symlink()) {
+            let root = rel(top, dir);
+            return Err(input(format!(
+                "the mod root {root} is behind a link: import the real folder"
+            )));
+        }
         let kind = opt
             .kind
             .or(placed)
@@ -793,12 +818,25 @@ fn stage(
             ..m
         }),
     };
-    // The author's `lua.module` lines give the order the modules load in.
+    // The modules the author's `lua.module` lines name trade places into the order written.
     let manifest = manifest.map(|mut m| {
-        let listed = listed_modules(top);
+        let wanted: BTreeSet<String> = m.lua_module.iter().map(|n| lower(n)).collect();
+        let listed = match wanted.len() {
+            0 | 1 => Vec::new(),
+            _ => listed_modules(top, &dirs, &wanted),
+        };
         let place = |name: &String| listed.iter().position(|l| *l == lower(name));
-        m.lua_module
-            .sort_by_key(|name| place(name).unwrap_or(usize::MAX));
+        let mut named: Vec<String> = m
+            .lua_module
+            .iter()
+            .filter(|n| place(n).is_some())
+            .cloned()
+            .collect();
+        named.sort_by_key(place);
+        let mut named = named.into_iter();
+        for module in m.lua_module.iter_mut().filter(|n| place(n).is_some()) {
+            *module = named.next().unwrap_or_default();
+        }
         m
     });
     let kind = found[0];
@@ -867,7 +905,8 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     if id.is_empty() || dest.exists() || ws.state.mods.contains(&id) {
         return Err(input(format!("mod {id:?} already exists or has no name")));
     }
-    let _ = fs::remove_dir_all(&staging);
+    // Leftovers of an earlier archive would become part of this mod.
+    remove_path(&staging)?;
     let (top, out) = (staging.join("archive"), staging.join("mod").join(&id));
     let top = if src.is_dir() {
         src.to_path_buf()
