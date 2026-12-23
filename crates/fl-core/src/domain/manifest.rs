@@ -36,6 +36,9 @@ pub struct Manifest {
     /// `map_teams.txt` rows (`teamId, slot, name, folder # comment`), at most one per team.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub map_teams: Vec<String>,
+    /// Kit server map rows (`teamId, "folder under @kits"`), at most one per team.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kit_map: Vec<String>,
     /// Stock game files (`@root/path`, files of the base snapshot) removed from the game while
     /// the mod is on; each is kept in `originals/` and comes back when the mod is off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -88,7 +91,7 @@ impl Package {
             .find(|p| target.is_doc(p) || target.is_user_path(p))
         {
             return Err(format!(
-                "put on {p}: managed document or user file (use cpk_root / lua_module / map_teams)"
+                "put on {p}: managed document or user file (use cpk_root / lua_module / map_teams / kit_map)"
             ));
         }
         let mut hides = BTreeSet::new();
@@ -136,6 +139,26 @@ impl Package {
                 }
                 _ => return Err(format!("map_teams row {row:?} needs >= 4 fields")),
             }
+        }
+        let mut kits = Vec::new();
+        for row in &manifest.kit_map {
+            let fields = map_teams::parse_kit_row(row).filter(|_| !row.contains(['\r', '\n']));
+            let Some([id, path]) = fields.as_deref() else {
+                return Err(format!("kit_map row {row:?} must be teamId, \"folder\""));
+            };
+            let key = map_teams::normalize_key(id);
+            let out = path
+                .split(['\\', '/'])
+                .any(|p| p == ".." || p.contains(':'));
+            if out || path.starts_with(['\\', '/']) {
+                return Err(format!(
+                    "kit_map row {row:?}: the folder must be inside the kit folder"
+                ));
+            }
+            if kits.contains(&key) {
+                return Err(format!("team {key} has two kit_map rows"));
+            }
+            kits.push(key);
         }
         if let Some(exe) = &mut manifest.exe {
             *exe = exe.to_ascii_lowercase();

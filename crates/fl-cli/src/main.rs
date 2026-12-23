@@ -52,7 +52,7 @@ enum Cmd {
         #[arg(long = "type")]
         kind: Option<Kind>,
         /// Stadium team: <id or name>[,<slot>]; the slot defaults to the mod's bg/stNNN folders,
-        /// then the team's row in map_teams.txt
+        /// then the team's row in map_teams.txt; for kits, the team id or name
         #[arg(long)]
         team: Option<String>,
         /// Mod root, relative to the archive; give it more than once to import roots side by
@@ -338,6 +338,7 @@ fn run(cli: Cli) -> Result<()> {
             m.map_teams
                 .iter()
                 .for_each(|r| println!("  map_teams: {r}"));
+            m.kit_map.iter().for_each(|r| println!("  kit map: {r}"));
             for c in &m.conflicts {
                 let line = format!("  ! {c} (e.g. {})", c.items[0]);
                 println!("{}", printable(&line));

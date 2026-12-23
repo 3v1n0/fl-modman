@@ -65,6 +65,7 @@ impl Cache {
         let (m, puts) = (&p.manifest, &p.puts);
         let kind = match () {
             _ if !m.map_teams.is_empty() => "Stadium",
+            _ if !m.kit_map.is_empty() => "Kits",
             _ if !m.lua_module.is_empty() => "Lua",
             _ if !m.cpk_root.is_empty() => "Livecpk",
             _ if puts.keys().all(|k| k.starts_with("download/")) && !puts.is_empty() => "Download",

@@ -32,7 +32,7 @@ pub struct Root<'a> {
     pub files: &'a [String],
     pub base: &'a Snapshot,
     pub t: &'a Target,
-    /// `--team <id>[,<slot>]`, for stadiums.
+    /// `--team <id>[,<slot>]`, for stadiums and kits.
     pub team: Option<&'a str>,
 }
 
@@ -68,6 +68,7 @@ registry!(
     livecpk::Livecpk,
     lua::Lua,
     face::Face,
+    kits::Kits,
     stadium::Stadium,
     download::Download,
     loose::Loose

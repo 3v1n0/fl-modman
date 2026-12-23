@@ -77,7 +77,7 @@ pub fn plan(
         .files
         .keys()
         .chain(packages.values().flat_map(|p| p.puts.keys()))
-        .chain([&target.sider_ini, &target.map_teams])
+        .chain(target.docs())
         .collect();
     let want = desired.manifest();
     let (mut dels, mut puts, mut docs) = (vec![], vec![], vec![]);

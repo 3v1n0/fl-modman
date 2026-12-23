@@ -11,7 +11,7 @@ use crate::codec::sider_ini::SiderIni;
 use crate::codec::{DocText, Encoding};
 use crate::error::{Error, Result};
 use crate::hash;
-use crate::manifest::{Package, ini_key};
+use crate::manifest::{Manifest, Package, ini_key};
 use crate::paths;
 use crate::target::Target;
 
@@ -148,10 +148,26 @@ pub fn build(
     let any_rows = mods.iter().any(|m| !m.manifest.map_teams.is_empty());
     if let Some((text, enc)) = doc_source(base, &t.map_teams, any_rows) {
         let mut mt = MapTeams::parse(text);
-        let changes = teams(&mut mt, &mods, &mut conflicts);
+        let changes = teams(&mut mt, &mods, "map_teams", &mut conflicts);
         docs.insert(
             t.map_teams.clone(),
             render(&t.map_teams, enc, &mt.render(), changes)?,
+        );
+    }
+    let kit_rows = mods.iter().any(|m| !m.manifest.kit_map.is_empty());
+    if kit_rows && !base.docs.contains_key(&t.kit_map) && base.files.contains_key(&t.kit_map) {
+        // Its text was not kept (a workspace of an older version whose game file had changed).
+        let map = &t.kit_map;
+        return Err(Error::Input(format!(
+            "{map} changed before fl-modman could keep a copy: kits cannot be installed in this workspace"
+        )));
+    }
+    if let Some((text, enc)) = doc_source(base, &t.kit_map, kit_rows) {
+        let mut map = MapTeams::kits(text);
+        let changes = teams(&mut map, &mods, "kit_map", &mut conflicts);
+        docs.insert(
+            t.kit_map.clone(),
+            render(&t.kit_map, enc, &map.render(), changes)?,
         );
     }
     shadows(t, &roots, &files, &mods, &mut conflicts);
@@ -187,7 +203,9 @@ fn files(
         .files
         .iter()
         // Exact names: on Linux a case variant of a document is a file of its own.
+        // The kit map is a plain file while the base holds no text of it.
         .filter(|(p, _)| **p != t.sider_ini && **p != t.map_teams)
+        .filter(|(p, _)| **p != t.kit_map || !base.docs.contains_key(*p))
         .map(|(p, h)| {
             let f = Provided {
                 hash: h.clone(),
@@ -277,14 +295,31 @@ fn ordered<'a>(
     ini.entries(key).into_iter().map(|e| e.value).collect()
 }
 
-/// One stadium per team: the last mod's row replaces every other row of that team, base rows
-/// included (Sider would pick among several at random, F5). A base row identical to the
-/// winner stays in place.
-fn teams(mt: &mut MapTeams, mods: &[&Package], conflicts: &mut Conflicts) -> Vec<DocChange> {
+/// The rows a manifest holds in `field` (`map_teams` or `kit_map`).
+fn map_rows<'a>(m: &'a Manifest, field: &str) -> &'a [String] {
+    match field {
+        "kit_map" => &m.kit_map,
+        _ => &m.map_teams,
+    }
+}
+
+/// One stadium, or one kit folder, per team: the last mod's row replaces every other row of
+/// that team, base rows included (Sider would pick among several at random, F5). A base row
+/// identical to the winner stays in place.
+fn teams(
+    mt: &mut MapTeams,
+    mods: &[&Package],
+    field: &str,
+    conflicts: &mut Conflicts,
+) -> Vec<DocChange> {
+    let parse = match field {
+        "kit_map" => map_teams::parse_kit_row,
+        _ => map_teams::parse_row,
+    };
     let mut winners: BTreeMap<String, (usize, &str, Vec<String>)> = BTreeMap::new();
     for (i, m) in mods.iter().enumerate() {
-        for line in &m.manifest.map_teams {
-            let fields = map_teams::parse_row(line).expect("validated on load");
+        for line in map_rows(&m.manifest, field) {
+            let fields = parse(line).expect("validated on load");
             let key = map_teams::normalize_key(&fields[0]);
             let identity = map_teams::row_identity(&fields).to_vec();
             if let Some((prev, _, f)) = winners.insert(key.clone(), (i, line, fields))
@@ -293,7 +328,7 @@ fn teams(mt: &mut MapTeams, mods: &[&Package], conflicts: &mut Conflicts) -> Vec
                 conflicts
                     .entry((i, prev))
                     .or_default()
-                    .push(format!("map_teams team {key}"));
+                    .push(format!("{field} team {key}"));
             }
         }
     }

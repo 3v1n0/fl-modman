@@ -19,6 +19,8 @@ pub struct Target {
     pub sider_dir: String,
     pub sider_ini: String,
     pub map_teams: String,
+    /// The kit server map (`teamId, "folder"`).
+    pub kit_map: String,
     /// Globs (relative to the game dir) the game or the user rewrite.
     pub user_paths: Vec<String>,
     /// Globs of placed files the game or Sider modules rewrite at runtime: never drift.
@@ -59,10 +61,16 @@ impl Target {
         ))
     }
 
-    /// The managed documents, in any case (Sider and the game find them so under Wine and
-    /// Windows); mods edit them through `cpk_root`, `lua_module`, `map_teams`.
+    /// The managed documents; mods edit them through `cpk_root`, `lua_module`, `map_teams`
+    /// and `kit_map`.
+    pub fn docs(&self) -> [&String; 3] {
+        [&self.sider_ini, &self.map_teams, &self.kit_map]
+    }
+
+    /// Whether `rel` is a managed document, in any case (Sider and the game find them so under
+    /// Wine and Windows).
     pub fn is_doc(&self, rel: &str) -> bool {
-        rel.eq_ignore_ascii_case(&self.sider_ini) || rel.eq_ignore_ascii_case(&self.map_teams)
+        self.docs().iter().any(|d| rel.eq_ignore_ascii_case(d))
     }
 
     pub fn is_user_path(&self, rel: &str) -> bool {

@@ -56,6 +56,8 @@ pub struct Imported {
     pub absent: Vec<String>,
     /// The `map_teams` rows the mod adds (a stadium's team and slot).
     pub map_teams: Vec<String>,
+    /// The kit map rows the mod adds (a team and its kit folder).
+    pub kit_map: Vec<String>,
     /// Conflicts with the enabled mods; the new mod is the lowest, so it wins.
     pub conflicts: Vec<Conflict>,
     /// The catalog release the archive was recognised as.
@@ -467,9 +469,9 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
     if !real.is_empty() {
         found = real;
     }
-    // Faces in several folders are one mod: each folder has its own player.
-    let faces = found.iter().all(|(_, k)| k.describe() == "Faces");
-    if kind.is_none() && found.len() > 1 && faces {
+    // Faces or kits in several folders are one mod: each folder has its own player or team.
+    let set = |kind: &str| found.iter().all(|(_, k)| k.describe() == kind);
+    if kind.is_none() && found.len() > 1 && (set("Faces") || set("Kits")) {
         found.sort_by(|a, b| a.0.cmp(&b.0));
         let dirs = found.iter().map(|(r, k)| (top.join(r), Some(*k))).collect();
         let fallback = None;
@@ -636,6 +638,7 @@ fn merge(parts: Vec<Result<Manifest>>) -> Result<Manifest> {
         all.cpk_root.dedup();
         all.lua_module.extend(m.lua_module);
         all.map_teams.extend(m.map_teams);
+        all.kit_map.extend(m.kit_map);
     }
     Ok(all)
 }
@@ -888,9 +891,9 @@ fn stage(
         (Some(text), None) => text,
         (None, _) => {
             let m = manifest?;
-            if team.is_some() && m.map_teams.is_empty() {
+            if team.is_some() && m.map_teams.is_empty() && m.kit_map.is_empty() {
                 return Err(input(format!(
-                    "--team is for stadiums, and this mod is {kind:?}: pass --type stadium if it is one"
+                    "--team is for stadiums and kits, and this mod is {kind:?}: pass --type stadium if it is one"
                 )));
             }
             toml::to_string(&m).expect("manifest serializes")
@@ -1039,6 +1042,7 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let root: Vec<String> = dirs.iter().map(|d| rel(&top, d)).collect();
     let (files, root) = (pkgs[&id].puts.keys().cloned().collect(), root.join(" + "));
     let map_teams = pkgs[&id].manifest.map_teams.clone();
+    let kit_map = clean_names(&pkgs[&id].manifest.kit_map);
     let (hidden, absent) = pkgs[&id]
         .hides
         .iter()
@@ -1062,9 +1066,14 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         hidden,
         absent,
         map_teams,
+        kit_map,
         conflicts,
         release: known,
     })
+}
+
+fn clean_names(names: &[String]) -> Vec<String> {
+    names.iter().map(|n| printable(n)).collect()
 }
 
 /// The top folders and files of a staged package (without its `mod.toml`), for an error.

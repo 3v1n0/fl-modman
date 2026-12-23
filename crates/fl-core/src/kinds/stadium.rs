@@ -55,7 +55,7 @@ fn row(root: &Root) -> Result<String> {
 }
 
 /// The id `team` stands for: an id, the name of a map row (the first wins), or one of the table.
-fn team_id(map: Option<&MapTeams>, team: &str) -> Result<String> {
+pub(super) fn team_id(map: Option<&MapTeams>, team: &str) -> Result<String> {
     if team.parse::<u64>().is_ok() {
         return Ok(team.to_string());
     }

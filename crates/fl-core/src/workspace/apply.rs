@@ -53,7 +53,7 @@ impl Workspace {
         let owned: BTreeSet<String> = owned.collect();
         crate::lap("history");
         let puts = pkgs.values().flat_map(|p| p.puts.keys());
-        let docs = [&self.t.sider_ini, &self.t.map_teams];
+        let docs = self.t.docs();
         // Base keys too: a hidden file is expected absent, but must be seen if it is back.
         let known = base
             .files

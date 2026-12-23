@@ -12,6 +12,8 @@ use super::{Eol, Line, dominant_eol, fix_terminators, join_lines, split_lines};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapTeams {
     lines: Vec<Line>,
+    /// What a row is: a stadium row, or a kit map row.
+    kits: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,9 +48,14 @@ impl Team {
 
 impl MapTeams {
     pub fn parse(text: &str) -> Self {
-        MapTeams {
-            lines: split_lines(text),
-        }
+        let (lines, kits) = (split_lines(text), false);
+        MapTeams { lines, kits }
+    }
+
+    /// The kit server map: its rows are `teamId, "folder"` ([`parse_kit_row`]).
+    pub fn kits(text: &str) -> Self {
+        let (lines, kits) = (split_lines(text), true);
+        MapTeams { lines, kits }
     }
 
     pub fn render(&self) -> String {
@@ -60,7 +67,10 @@ impl MapTeams {
             .iter()
             .enumerate()
             .filter_map(|(i, l)| {
-                let fields = parse_row(&l.text)?;
+                let fields = match self.kits {
+                    true => parse_kit_row(&l.text)?,
+                    false => parse_row(&l.text)?,
+                };
                 Some(Row {
                     line: i,
                     key: normalize_key(&fields[0]),
@@ -160,6 +170,19 @@ pub fn known() -> &'static [Team] {
 }
 
 /// How many teams a stadium's name may point at.
+/// The team id and folder of a kit map line (`197, "Liga\Team"`), as `kits.lua` reads it.
+pub fn parse_kit_row(text: &str) -> Option<Vec<String>> {
+    let t = text.trim_start_matches('\u{feff}').trim();
+    let (id, path) = t.split_once(',')?;
+    let (id, path) = (id.trim(), path.trim());
+    let path = match path.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next().unwrap_or_default(),
+        None => path,
+    };
+    let row = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && !path.trim().is_empty();
+    row.then(|| vec![id.to_string(), path.trim().to_string()])
+}
+
 const SUGGESTIONS: usize = 3;
 
 /// The teams a stadium's name points at: those it names whole, then map rows sharing a word.

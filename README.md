@@ -48,7 +48,7 @@ on the bench; an arc joins two mods that overlap, red or green with the number o
 mod you are on. Switch a mod off, move it up or down, press **Start** (or **Apply changes**):
 nothing is written until you see the plan.
 
-It knows the five kinds of FL27 mod: livecpk folders, Lua modules, stadiums, `download/*.cpk`
+It knows seven kinds of FL27 mod: livecpk folders, Lua modules, faces, kits, stadiums, `download/*.cpk`
 replacements and loose files in the game folder.
 
 ## Add a mod
