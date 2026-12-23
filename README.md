@@ -320,7 +320,7 @@ This section is for an LLM or coding agent that has to add something to fl-modma
 **Add a mod to someone's setup.** Use the CLI, never copy files into the game yourself.
 
 1. `fl-modman import <archive|dir>`. zip, 7z and rar open in process. If it stops on two candidate roots, or on one that would leave other content out, pass
-   `--root <path inside the archive>` (twice for a livecpk folder and a Lua module that are one mod); if the kind is wrong, or it says no mod content was recognised, pass `--type livecpk|lua|stadium|download|loose`.
+   `--root <path inside the archive>` (repeat it to install several folders as one mod, e.g. every ball of a pack; a `livecpk/` + `modules/` + `content/` layout needs no `--root`); if the kind is wrong, or it says no mod content was recognised, pass `--type livecpk|lua|stadium|download|loose`.
    Stadiums need `--team <id>[,<slot>]`.
 2. If the mod needs `sider.ini` lines or a `map_teams.txt` entry, write a `mod.toml` with the skill in
    [skills/fl-modman-manifest/SKILL.md](skills/fl-modman-manifest/SKILL.md) and import with `--manifest <mod.toml>`.

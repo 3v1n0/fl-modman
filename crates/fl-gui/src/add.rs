@@ -66,15 +66,25 @@ pub fn team_stage(cache: Option<&Cache>) -> Stage {
     }
 }
 
-/// Whether the candidate roots are parts of one mod: each of another kind, none inside another
-/// (a livecpk folder next to a Lua module).
+/// Whether the roots can import as one mod: none nested, each of another kind or folder name.
 fn parts(roots: &[(String, Kind)]) -> bool {
     let inside = |a: &str, b: &str| a == "." || b.starts_with(&format!("{a}/"));
-    let kinds: std::collections::BTreeSet<_> = roots.iter().map(|r| r.1.describe()).collect();
+    let distinct = |key: fn(&(String, Kind)) -> String| {
+        let keys: std::collections::BTreeSet<_> = roots.iter().map(key).collect();
+        keys.len() == roots.len()
+    };
+    let name = |r: &(String, Kind)| r.0.rsplit('/').next().unwrap_or_default().to_lowercase();
     let nested = roots
         .iter()
         .any(|a| roots.iter().any(|b| inside(&a.0, &b.0)));
-    roots.len() > 1 && kinds.len() == roots.len() && !nested
+    roots.len() > 1 && !nested && (distinct(|r| r.1.describe().into()) || distinct(name))
+}
+
+/// Whether every candidate root is of one kind: a pack or variants, not parts of a mod.
+fn alike(roots: &[(String, Kind)]) -> bool {
+    roots
+        .iter()
+        .all(|r| r.1.describe() == roots[0].1.describe())
 }
 
 fn start(app: &mut App, team: Option<String>) {
@@ -190,7 +200,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                             roots.iter().map(|r| format!("{:?}", r.1)).collect();
                         let label =
                             ["Both (one mod)", "All (one mod)"][usize::from(roots.len() > 2)];
-                        if Row::new(label, kinds.join(" + ")).nav(ui, &mut app.nav) {
+                        let detail = match alike(&roots) {
+                            true => "a pack: install every folder; for variants pick one below",
+                            false => &kinds.join(" + "),
+                        };
+                        if Row::new(label, detail).nav(ui, &mut app.nav) {
                             picked = Some(all);
                         }
                     }
@@ -303,11 +317,14 @@ mod tests {
     }
 
     #[test]
-    fn both_is_offered_for_roots_of_different_kinds_that_do_not_nest() {
+    fn all_is_offered_for_roots_that_can_install_together() {
         let (cpk, lua) = (KINDS[0], KINDS[1]);
         let r = |p: &str, k| (p.to_string(), k);
         assert!(parts(&[r("e/livecpk/e", cpk), r("e/modules", lua)]));
-        assert!(!parts(&[r("A", cpk), r("B", cpk)]), "same kind");
+        assert!(parts(&[r("A", cpk), r("B", cpk)]), "a pack");
+        assert!(alike(&[r("A", cpk), r("B", cpk)]) && !alike(&[r("A", cpk), r("m", lua)]));
+        let twice = [r("EN/modules", lua), r("FR/modules", lua)];
+        assert!(!parts(&twice), "variants would collide");
         assert!(!parts(&[r("e", cpk), r("e/modules", lua)]), "nested");
         assert!(!parts(&[r(".", cpk), r("modules", lua)]), "top holds all");
         assert!(!parts(&[r("e/modules", lua)]));

@@ -197,7 +197,7 @@ fn control_characters_in_a_file_name_never_reach_the_import_lines() {
 }
 
 #[test]
-fn parts_of_a_mod_under_three_wrapper_folders_are_all_offered_as_roots() {
+fn parts_of_a_mod_under_three_wrapper_folders_import_as_one_mod() {
     let deep = zip(
         &fresh("ver-deep-zip").join("Deep.zip"),
         &[
@@ -207,17 +207,10 @@ fn parts_of_a_mod_under_three_wrapper_folders_are_all_offered_as_roots() {
         ],
     );
     let (_, mut ws) = lab("ver-deep");
-    let Err(fl_core::Error::AmbiguousRoot(roots)) = import(&mut ws, &deep, Options::default())
-    else {
-        panic!("expected the two parts as candidates");
-    };
-    let roots: Vec<_> = roots.iter().map(|(r, k)| format!("{r} {k:?}")).collect();
+    let m = import(&mut ws, &deep, Options::default()).unwrap();
     assert_eq!(
-        roots,
-        [
-            "Pack/V1/Game/livecpk/deep cup Livecpk",
-            "Pack/V1/Game/modules Lua"
-        ]
+        (m.root.as_str(), m.files.len()),
+        ("Pack/V1/Game/livecpk/deep cup + Pack/V1/Game/modules", 2)
     );
 }
 

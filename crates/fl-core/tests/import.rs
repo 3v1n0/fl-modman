@@ -217,12 +217,6 @@ fn a_livecpk_and_a_lua_module_side_by_side_import_as_one_mod() {
             ("eFutsal/modules/efutsal.ini", "x=1"),
         ],
     );
-    let err = import(&mut ws, &src, Options::default()).err().unwrap();
-    let err = err.to_string();
-    assert!(
-        err.contains("eFutsal/livecpk/efutsal (Livecpk), eFutsal/modules (Lua)"),
-        "{err}"
-    );
     // Overlapping roots are refused.
     let roots = ["eFutsal/livecpk", "eFutsal/livecpk/efutsal"];
     let opt = |roots| Options {
@@ -231,8 +225,8 @@ fn a_livecpk_and_a_lua_module_side_by_side_import_as_one_mod() {
     };
     let err = import(&mut ws, &src, opt(&roots)).err().unwrap();
     assert!(err.to_string().contains("overlap"), "{err}");
-    let roots = ["eFutsal/livecpk/efutsal", "eFutsal/modules"];
-    let m = import(&mut ws, &src, opt(&roots)).unwrap();
+    // The standard Sider layout needs no --root.
+    let m = import(&mut ws, &src, Options::default()).unwrap();
     assert_eq!(m.root, "eFutsal/livecpk/efutsal + eFutsal/modules");
     assert_eq!(
         m.files,
@@ -247,6 +241,128 @@ fn a_livecpk_and_a_lua_module_side_by_side_import_as_one_mod() {
     assert_eq!(pkg.manifest.lua_module, ["efutsal.lua"]);
     assert_eq!(pkg.manifest.put.len(), 2);
     assert_eq!(pkg.manifest.name.as_deref(), Some("eFutsal"));
+}
+
+#[test]
+fn a_sider_layout_imports_as_one_mod_without_roots() {
+    let (_, mut ws) = lab("imp-layout");
+    let src = fresh("imp-layout-src").join("Theme");
+    write_files(
+        &src,
+        &[
+            ("Theme/SiderAddons/livecpk/Theme/common/a.dds", "a"),
+            ("Theme/SiderAddons/livecpk/UIColors/common/b.dds", "b"),
+            ("Theme/SiderAddons/modules/theme.lua", "return {}"),
+            ("Theme/SiderAddons/content/theme/pic.png", "p"),
+            ("Theme/readme.txt", ""),
+            ("Theme/Tutorial.mp4", ""),
+        ],
+    );
+    let m = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/content/theme/pic.png",
+            "SiderAddons/livecpk/Theme/common/a.dds",
+            "SiderAddons/livecpk/UIColors/common/b.dds",
+            "SiderAddons/modules/theme.lua",
+        ]
+    );
+    assert!(m.guessed && m.root.contains(" + "), "{}", m.root);
+    let pkg = &ws.packages().unwrap()["theme"];
+    assert_eq!(
+        pkg.manifest.cpk_root,
+        [r".\livecpk\Theme", r".\livecpk\UIColors"]
+    );
+    assert_eq!(pkg.manifest.lua_module, ["theme.lua"]);
+    assert_eq!(pkg.manifest.name.as_deref(), Some("Theme"));
+}
+
+#[test]
+fn a_pack_of_folders_imports_as_one_mod_with_a_root_each() {
+    let (_, mut ws) = lab("imp-pack");
+    let src = fresh("imp-pack-src").join("Balls");
+    write_files(
+        &src,
+        &[
+            ("Balls/Red/common/x.dds", "a"),
+            ("Balls/Blue/common/y.dds", "b"),
+            ("Balls/tutorial.mp4", ""),
+        ],
+    );
+    let err = import(&mut ws, &src, Options::default()).err().unwrap();
+    let err = err.to_string();
+    assert!(err.contains("repeat it to install several"), "{err}");
+    let roots = ["Balls/Red", "Balls/Blue"];
+    let opt = Options {
+        roots: &roots,
+        ..Default::default()
+    };
+    let m = import(&mut ws, &src, opt).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/livecpk/Blue/common/y.dds",
+            "SiderAddons/livecpk/Red/common/x.dds",
+        ]
+    );
+}
+
+#[test]
+fn a_module_takes_the_content_folder_beside_it() {
+    let (_, mut ws) = lab("imp-layout-content");
+    let src = fresh("imp-layout-content-src").join("KitPos");
+    write_files(
+        &src,
+        &[
+            ("KitPos/sider/modules/kitpos.lua", "return {}"),
+            ("KitPos/sider/content/kitpos/map.txt", "m"),
+        ],
+    );
+    let m = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/content/kitpos/map.txt",
+            "SiderAddons/modules/kitpos.lua",
+        ]
+    );
+}
+
+#[test]
+fn a_layout_with_something_else_beside_it_still_asks() {
+    let (_, mut ws) = lab("imp-layout-extra");
+    let src = fresh("imp-layout-extra-src").join("Pack");
+    // Two languages, each a layout: the player picks; a stray folder beside a layout: too.
+    write_files(
+        &src,
+        &[
+            ("EN/livecpk/Menu/common/a.dds", "a"),
+            ("EN/modules/menu.lua", "return {}"),
+            ("FR/livecpk/Menu/common/a.dds", "a"),
+            ("FR/modules/menu.lua", "return {}"),
+        ],
+    );
+    let err = import(&mut ws, &src, Options::default()).err().unwrap();
+    assert!(
+        err.to_string().contains("cannot tell the mod root"),
+        "{err}"
+    );
+    let src = fresh("imp-layout-extra2-src").join("Pack2");
+    write_files(
+        &src,
+        &[
+            ("livecpk/Menu/common/a.dds", "a"),
+            ("modules/menu.lua", "return {}"),
+            ("extras/tool.bin", "x"),
+        ],
+    );
+    let err = import(&mut ws, &src, Options::default()).err().unwrap();
+    assert!(
+        err.to_string().contains("cannot tell the mod root"),
+        "{err}"
+    );
+    assert!(ws.state.mods.is_empty());
 }
 
 /// A RAR5 archive of `files`, written at test time (no third-party archives in the repo).
@@ -601,8 +717,8 @@ fn a_lone_candidate_beside_other_mod_content_is_refused() {
         &src,
         &[
             ("modules/FooA.lua", "x"),
-            ("content/FooA/data.bin", "d"),
-            ("content/FooA/tex.dds", "t"),
+            ("extras/FooA/data.bin", "d"),
+            ("extras/FooA/tex.dds", "t"),
         ],
     );
     let err = import(&mut ws, &src, Options::default())
@@ -610,7 +726,7 @@ fn a_lone_candidate_beside_other_mod_content_is_refused() {
         .expect("a partial import must be refused")
         .to_string();
     assert!(err.contains("modules"), "{err}");
-    assert!(err.contains("content/"), "{err}");
+    assert!(err.contains("extras/"), "{err}");
     assert!(err.contains("--root") && err.contains("mod.toml"), "{err}");
     assert!(!ws.dir.join("mods/laya").exists());
 }
