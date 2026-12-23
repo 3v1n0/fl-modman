@@ -164,7 +164,7 @@ pub fn build(
     if kit_rows && !base.docs.contains_key(&t.kit_map) && base.files.contains_key(&t.kit_map) {
         let map = &t.kit_map;
         return Err(Error::Input(format!(
-            "{map} changed before fl-modman could keep a copy: kits cannot be installed in this workspace"
+            "{map} changed before fl-modman could keep a copy: run accept-drift to take it as it is now, then add the kits"
         )));
     }
     let source = doc_source(base, &t.kit_map, kit_rows).filter(|_| own.is_none());

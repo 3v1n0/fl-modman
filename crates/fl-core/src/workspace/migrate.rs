@@ -172,18 +172,28 @@ fn kit_map_text(dir: &Path) -> Result<()> {
     let state: toml::Table = read_toml(&dir.join("state.toml"))?;
     let game = state.get("game").and_then(|g| g.as_str());
     let map = crate::target::Target::fl27().kit_map;
-    let Some(bytes) = game.and_then(|g| fs::read(Path::new(g).join(&map)).ok()) else {
+    let Some(game) = game.map(Path::new).filter(|g| g.is_dir()) else {
+        return Err(input(
+            "the game folder is not reachable: open the workspace again when it is",
+        ));
+    };
+    let file = game.join(&map);
+    let Ok(bytes) = fs::read(&file) else {
         return Ok(());
     };
+    let modified = fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let since = modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let mtime = since.map_or(0, |d| d.as_nanos() as u64);
     let b3 = crate::hash::b3_bytes(&bytes);
     let bases = control_files(dir)?;
     for rel in bases.iter().filter(|r| r.starts_with("base-")) {
         let path = dir.join(rel);
-        let Some(mut snap) = read_json::<Snapshot>(&path)? else {
+        // A snapshot that does not read is not this step's to refuse: older versions skip it.
+        let Ok(Some(mut snap)) = read_json::<Snapshot>(&path) else {
             continue;
         };
         let seen = snap.files.get(&map).is_some_and(|f| match f.b3.is_empty() {
-            true => f.size == bytes.len() as u64,
+            true => f.same_stat(bytes.len() as u64, mtime),
             false => f.b3 == b3,
         });
         if seen && !snap.docs.contains_key(&map) {

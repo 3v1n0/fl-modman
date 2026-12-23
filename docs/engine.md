@@ -226,7 +226,7 @@ remove none.
 `Faces`: its folders go to `@livecpk/Faces/Asset/model/character/face/real/` and the mod adds
 `cpk.root = ".\livecpk\Faces"`, the layout the catalog's face mods use.
 
-**Kits.** A folder with `order.ini` or `gk_order.ini` and at least one folder is a team's kits. It goes to
+**Kits.** A folder with `order.ini` or `gk_order.ini`, at least one folder, no other file than notes and no livecpk content is a team's kits. It goes to
 `@kits/<folder>/` (`SiderAddons/content/kits/`), with the folder name in plain ASCII (other characters become `_`): the
 game's `common\kits.lua` reads the map with the system code page; a name that had such characters becomes `team <id>`, so
 two teams never share a folder. The mod adds the kit map row `<teamId>, "<folder>"`.
@@ -437,7 +437,7 @@ published one.
 |---|---|---|
 | 1 | v0.3.0 | Base snapshot schema 1: every file hashed, no mtime. `init` writes `hashes.json`. |
 | 2 | v0.4.x to v0.5.x | Base snapshot schema 2: size and mtime, a hash once a plan touched the file. Optional `hidden` in history, `hide` in `mod.toml`; `index.json` entries must have a hash. |
-| 3 | v0.6.0 | The kit map (`SiderAddons/content/kits/map.txt`) is a managed document: base snapshots hold its text, `mod.toml` may have `kit_map`. The step from 2 reads the map from the game and keeps its text and hash in each base snapshot that saw the file as it is now (same hash, or same size when it was never hashed). A map that changed since stays a plain file, and importing kits is then refused in that workspace. |
+| 3 | v0.6.0 | The kit map (`SiderAddons/content/kits/map.txt`) is a managed document: base snapshots hold its text, `mod.toml` may have `kit_map`. The step from 2 reads the map from the game and keeps its text and hash in each base snapshot that saw the file as it is now (same hash, or same size and mtime when it was never hashed). The step refuses to run while the game folder is not reachable. A map that changed since stays a plain file and importing kits is refused until `accept-drift` takes the map as it is now. A base snapshot that does not read is skipped. |
 
 v0.3.0 and v0.4.x did not write `format`: a `state.toml` without it gets the schema of its base snapshot (1 or 2).
 

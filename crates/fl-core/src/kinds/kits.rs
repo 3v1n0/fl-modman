@@ -9,7 +9,11 @@ impl ModKind for Kits {
     /// The kit server lists a team's kits in `order.ini` and `gk_order.ini`.
     fn detect(&self, top: &Listing) -> u8 {
         let order = |f: &String| ["order.ini", "gk_order.ini"].contains(&lower(f).as_str());
-        if top.files.iter().any(order) && !top.dirs.is_empty() { 25 } else { 0 }
+        // Only its lists and notes at the top: a mod with other files is another kind.
+        let plain = |f: &String| order(f) || JUNK.contains(&ext(f).as_str());
+        let kits = top.files.iter().any(order) && top.files.iter().all(plain);
+        let other = livecpk::Livecpk.detect(top) > 0;
+        if kits && !top.dirs.is_empty() && !other { 25 } else { 0 }
     }
 
     fn contribute(&self, root: &Root) -> Contribution {

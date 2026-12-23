@@ -6,7 +6,7 @@ use std::fs;
 
 use super::{Generation, Status, Workspace, scan};
 use crate::adapters::fs::{place, tmp_path, write_atomic, write_toml};
-use crate::base::{Snapshot, TreeManifest};
+use crate::base::{FileHash, Snapshot, TreeManifest};
 use crate::build::{Desired, build};
 use crate::error::{Error, Result, input, io};
 use crate::manifest::{Package, fold_case};
@@ -332,7 +332,18 @@ impl Workspace {
             };
             let _ = fs::remove_file(self.dir.join("originals").join(p));
         }
-        let changed = |p: &str| c.drift.iter().any(|d| d == p);
+        // A kit map whose text was never kept is taken as it is now too.
+        let map = &self.t.kit_map.clone();
+        let unkept = c.base.files.contains_key(map) && !c.base.docs.contains_key(map);
+        let size = fs::metadata(self.state.game.join(map)).map(|m| m.len());
+        if let (true, Ok(size)) = (unkept, size) {
+            let taken = FileHash {
+                size,
+                ..Default::default()
+            };
+            c.base.files.insert(map.clone(), taken);
+        }
+        let changed = |p: &str| c.drift.iter().any(|d| d == p) || (unkept && p == map);
         c.base.refresh(&self.state.game, &self.t, changed)?;
         self.save_base(&c.base)?;
         let mut g = self.last()?.unwrap_or_default();

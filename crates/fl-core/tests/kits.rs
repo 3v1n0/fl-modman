@@ -273,7 +273,7 @@ fn a_kit_map_that_changed_before_the_migration_stays_a_plain_file() {
     let err = import(&mut ws, &src, Options::default()).err().unwrap();
     let err = err.to_string();
     assert!(
-        err.contains("kits cannot be installed in this workspace"),
+        err.contains("run accept-drift to take it as it is now"),
         "{err}"
     );
     assert_eq!(
@@ -314,4 +314,48 @@ fn a_map_the_player_made_after_init_is_left_alone_without_kit_mods() {
         fs::read_to_string(game.join(MAP)).unwrap(),
         "7, \"Mine\"\r\n"
     );
+}
+
+#[test]
+fn accept_drift_takes_a_kit_map_that_changed_before_the_migration() {
+    let (game, ws) = lab_with_map("kits-accept");
+    let dir = ws.dir.clone();
+    drop(ws);
+    as_format_2(&dir);
+    fs::write(game.join(MAP), "5, \"Mine\"\r\n").unwrap();
+    let mut ws = Workspace::open(&dir).unwrap();
+    ws.accept_drift().unwrap();
+    let src = source("kits-accept", &kit("Fener", "0197"));
+    import(&mut ws, &src, Options::default()).unwrap();
+    let list = ws.enabled();
+    ws.apply(&list, "kits", true, true).unwrap();
+    let map = fs::read_to_string(game.join(MAP)).unwrap();
+    assert_eq!(map, "5, \"Mine\"\r\n197, \"Fener\"\r\n");
+}
+
+#[test]
+fn a_format_2_workspace_is_not_migrated_while_its_game_is_away() {
+    let (game, ws) = lab_with_map("kits-away");
+    let dir = ws.dir.clone();
+    drop(ws);
+    as_format_2(&dir);
+    let away = game.with_extension("away");
+    fs::rename(&game, &away).unwrap();
+    let err = Workspace::open(&dir).err().unwrap().to_string();
+    assert!(err.contains("the game folder is not reachable"), "{err}");
+    fs::rename(&away, &game).unwrap();
+    let ws = Workspace::open(&dir).unwrap();
+    assert_eq!(ws.base().unwrap().docs[MAP].text, STOCK);
+}
+
+#[test]
+fn a_folder_with_an_order_file_and_other_mod_files_is_no_kit_folder() {
+    let (_, mut ws) = lab_with_map("kits-not");
+    let src = fresh("kits-not-src").join("Tool");
+    write_files(
+        &src,
+        &[("order.ini", "x"), ("data/a.bin", "x"), ("tool.dll", "x")],
+    );
+    let done = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!(done.kind.describe(), "Loose");
 }
