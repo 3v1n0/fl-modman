@@ -145,7 +145,8 @@ fn start(app: &mut App, team: Option<String>) {
 /// `e` with the source path cut to its file name: the banner shows no user folder.
 fn short_error(e: Error, src: &Path) -> Error {
     match e {
-        Error::AmbiguousRoot { .. } | Error::NeedsTeam(_) | Error::Drift(_) => e,
+        Error::AmbiguousRoot { .. } | Error::NeedsTeam(_) | Error::NeedsSlot(_) => e,
+        Error::Drift(_) => e,
         e => {
             let name = src.file_name().unwrap_or(src.as_os_str()).to_string_lossy();
             input(e.to_string().replace(&src.display().to_string(), &name))
@@ -400,6 +401,9 @@ mod tests {
             short_error(Error::NeedsTeam(Vec::new()), src),
             Error::NeedsTeam(_)
         ));
+        // The slot question opens its own screen too.
+        let slot = short_error(Error::NeedsSlot("4365".into()), src);
+        assert!(matches!(slot, Error::NeedsSlot(_)));
     }
 
     #[test]
