@@ -112,7 +112,13 @@ fn stadium_slot_comes_from_the_base_row_or_must_be_given() {
     let err = import(&mut ws, &src.join("anfield"), Options::default())
         .err()
         .unwrap();
-    assert!(err.to_string().contains("--team"), "{err}");
+    let err = err.to_string();
+    assert!(err.contains("--team <id>"), "{err}");
+    // The stadium's name shares a word with a base row: that team is suggested.
+    assert!(
+        err.ends_with("its name points at: Liverpool (103, Anfield)"),
+        "{err}"
+    );
     let err = import(&mut ws, &src.join("anfield"), team_opt(Some("999")))
         .err()
         .unwrap();

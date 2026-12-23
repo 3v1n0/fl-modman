@@ -197,6 +197,11 @@ folder, a layout folder appears in two spellings, a layout folder is a link, or 
 be variants). If the layout does not build or load, import does what it did before the rule: it takes the single
 candidate, or asks with the candidate list. The output names the roots and says the install was guessed.
 
+**Team of a stadium.** Without `--team`, the refusal ends with up to three teams the stadium's folder name points at
+("its name points at: Liverpool (103, Anfield)"): the named teams of the base `map_teams.txt` whose name or stadium
+shares a word with it, most shared words first. Words of fewer than three letters, digits and words every stadium has
+("stadium", "arena", "park") do not count. It is a suggestion: the team is never chosen without the player.
+
 **Load order from the readme.** A guessed import reads the mod's `.txt` and `.md` files (the 32 nearest the top, 256 KB
 each at most) for `lua.module = "name"` lines. Modules the mod registers that those lines name come first, in the
 order written; the others follow in their own order. The lines add no module and remove none.

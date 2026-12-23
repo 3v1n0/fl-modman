@@ -181,7 +181,8 @@ fl-modman update --tag v0.5.0 --yes       # install exactly that release (to go 
 ```
 
 Stadiums need a team: `fl-modman import <src> --team <id>[,<slot>]` (or the team name as in
-`map_teams.txt`, e.g. `--team Inter`). Without a slot, fl-modman takes the
+`map_teams.txt`, e.g. `--team Inter`). Without `--team`, the message names the teams the
+stadium's name points at, when a team or its current stadium shares a word with it. Without a slot, fl-modman takes the
 one the stadium's own `bg/stNNN` folders use, then the team's current stadium.
 All commands: `fl-modman --help` and [docs/engine.md](docs/engine.md).
 

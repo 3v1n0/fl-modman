@@ -33,10 +33,13 @@ impl ModKind for Stadium {
 /// `--team id,slot` the slot is the one the mod's own
 /// `bg/stNNN` folders use, else the team's row in the base.
 fn row(root: &Root) -> Result<String> {
-    let team = root.team.ok_or(Error::NeedsTeam)?;
-    let (id, slot) = team.split_once(',').unwrap_or((team, ""));
     let rows = root.base.docs.get(&root.t.map_teams);
     let map = rows.map(|d| MapTeams::parse(&d.text));
+    let Some(team) = root.team else {
+        let likely = map.map(|m| m.likely(root.name)).unwrap_or_default();
+        return Err(Error::NeedsTeam(likely));
+    };
+    let (id, slot) = team.split_once(',').unwrap_or((team, ""));
     let rows = map.as_ref().map(MapTeams::rows).unwrap_or_default();
     // A name (`--team Inter`) is looked up in the rows' comments.
     let named = map.as_ref().map(MapTeams::teams).unwrap_or_default();

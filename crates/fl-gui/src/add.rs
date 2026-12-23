@@ -25,8 +25,8 @@ use crate::widgets::{Browser, NumPicker};
 pub enum Stage {
     Browse,
     Roots(Vec<Choice>),
-    /// A stadium's team, from the names in the base rows' comments.
-    Teams(Vec<Team>),
+    /// A stadium's team: those its name points at, then the named teams of the base rows.
+    Teams(Vec<Team>, Vec<Team>),
     /// A stadium's team id, typed.
     Team(NumPicker),
     Preview(Box<Imported>),
@@ -59,11 +59,14 @@ impl Default for Add {
 }
 
 /// The team question of a stadium: the named teams of the base, else the id picker.
-pub fn team_stage(cache: Option<&Cache>) -> Stage {
+pub fn team_stage(cache: Option<&Cache>, likely: Vec<Team>) -> Stage {
     let doc = cache.and_then(|c| c.base.docs.get(&c.t.map_teams));
     let teams = doc.map(|d| MapTeams::parse(&d.text).teams());
     match teams.filter(|t| !t.is_empty()) {
-        Some(t) => Stage::Teams(t),
+        Some(mut t) => {
+            t.retain(|t| !likely.contains(t));
+            Stage::Teams(likely, t)
+        }
         None => Stage::Team(NumPicker::new(5, 0)),
     }
 }
@@ -124,7 +127,7 @@ fn start(app: &mut App, team: Option<String>) {
 /// `e` with the source path cut to its file name: the banner shows no user folder.
 fn short_error(e: Error, src: &Path) -> Error {
     match e {
-        Error::AmbiguousRoot { .. } | Error::NeedsTeam | Error::Drift(_) => e,
+        Error::AmbiguousRoot { .. } | Error::NeedsTeam(_) | Error::Drift(_) => e,
         e => {
             let name = src.file_name().unwrap_or(src.as_os_str()).to_string_lossy();
             input(e.to_string().replace(&src.display().to_string(), &name))
@@ -233,19 +236,23 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 None => app.add.stage = Stage::Roots(roots),
             }
         }
-        Stage::Teams(teams) => {
+        Stage::Teams(likely, teams) => {
             ui.heading("This is a stadium: which team plays there?");
             let mut picked = None;
             ui::body(ui, |ui| {
                 ui::card(ui, "Teams in map_teams.txt", |ui| {
-                    let typed = Row::new("Type a team id", "a team not in the list");
-                    if typed.nav(ui, &mut app.nav) {
-                        picked = Some(None);
-                    }
-                    for t in &teams {
-                        let label = format!("{} ({}) - {}", t.name, t.id, t.stadium);
-                        if Row::new(label, "").nav(ui, &mut app.nav) {
-                            picked = Some(Some(t.id.clone()));
+                    // The teams the name points at, the typed id, then every other team.
+                    let likely = likely
+                        .iter()
+                        .map(|t| (Some(t), "matches the stadium's name"));
+                    let rows = likely.chain([(None, "a team not in the list")]);
+                    for (team, detail) in rows.chain(teams.iter().map(|t| (Some(t), ""))) {
+                        let label = match team {
+                            Some(t) => format!("{} ({}) - {}", t.name, t.id, t.stadium),
+                            None => "Type a team id".into(),
+                        };
+                        if Row::new(label, detail).nav(ui, &mut app.nav) {
+                            picked = Some(team.map(|t| t.id.clone()));
                         }
                     }
                 })
@@ -256,7 +263,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     app.add.stage = Stage::Team(NumPicker::new(5, 0));
                     app.nav.reset();
                 }
-                None => app.add.stage = Stage::Teams(teams),
+                None => app.add.stage = Stage::Teams(likely, teams),
             }
         }
         Stage::Team(mut picker) => {
@@ -320,8 +327,8 @@ mod tests {
             "Kits.rar: the archive has a password"
         );
         assert!(matches!(
-            short_error(Error::NeedsTeam, src),
-            Error::NeedsTeam
+            short_error(Error::NeedsTeam(Vec::new()), src),
+            Error::NeedsTeam(_)
         ));
     }
 

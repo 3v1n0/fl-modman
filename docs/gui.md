@@ -81,7 +81,8 @@ installed (base)" card opens with A, one row per item).
    in `$XDG_CONFIG_HOME/fl-modman/add-folder` (`%APPDATA%` on Windows), Downloads or home when it is gone. The parts of a Sider layout (`livecpk/<name>/`, `modules/`, `content/` in one folder) import together without a question. Other ambiguous roots are picked from a list; when none holds
    another and they are of different kinds (a livecpk folder and a Lua module) or are livecpk folders with distinct names (a pack of balls or kits), and none replaces the same game files as another, "Both (one mod)" or "All (one mod)" comes first and imports them together. A whole Sider layout is one row (`EN`, "Livecpk + Lua"). Folders that replace the same files are variants: their rows say "replaces the same files as another: pick one" and no "All" is offered; a stadium asks its team from a list by name
    ("Inter (119) - Giuseppe Meazza", from the comments of the base `map_teams.txt` rows, sorted by name), or "Type a
-   team id" for the numeric picker.
+   team id" for the numeric picker. Teams the stadium's name points at come first, marked "matches the stadium's
+   name", so the first row is the best guess.
 4. **History**: generations newest first (note, age, mods); A on a row or "Go back to this" (the last focused
    row) rolls back after a confirm.
 5. **Game settings**: the `settings.dat` fields (Left/Right or A cycle a value; the UDP port uses the numeric

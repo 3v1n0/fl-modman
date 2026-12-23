@@ -370,7 +370,9 @@ impl App {
             }) if candidates.len() > 1 && !choices.is_empty() => {
                 self.add.stage = add::Stage::Roots(choices)
             }
-            Err(Error::NeedsTeam) => self.add.stage = add::team_stage(self.cache.as_deref()),
+            Err(Error::NeedsTeam(likely)) => {
+                self.add.stage = add::team_stage(self.cache.as_deref(), likely)
+            }
             Err(e) => self.error(e.to_string()),
         }
         self.refresh();

@@ -12,6 +12,23 @@ pub struct Choice {
     pub variant: bool,
 }
 
+/// The teams a stadium's name points at, as the end of the needs-team message.
+fn likely(teams: &[crate::codec::map_teams::Team]) -> String {
+    let team = |t: &crate::codec::map_teams::Team| {
+        format!(
+            "{} ({}, {})",
+            printable(&t.name),
+            t.id,
+            printable(&t.stadium)
+        )
+    };
+    let teams: Vec<_> = teams.iter().map(team).collect();
+    match teams.is_empty() {
+        true => String::new(),
+        false => format!("; its name points at: {}", teams.join("; ")),
+    }
+}
+
 /// The message of an ambiguous root: the candidates, and the variants among the choices.
 fn ambiguous(roots: &[(String, crate::kinds::Kind)], choices: &[Choice]) -> String {
     let list = |r: &(String, crate::kinds::Kind)| format!("{} ({:?})", printable(&r.0), r.1);
@@ -86,8 +103,8 @@ pub enum Error {
     )]
     NoModContent(Vec<String>),
     /// Import of a stadium without a team.
-    #[error("a stadium needs --team <id>[,<slot>]")]
-    NeedsTeam,
+    #[error("a stadium needs --team <id>[,<slot>]{}", likely(.0))]
+    NeedsTeam(Vec<crate::codec::map_teams::Team>),
     /// Import of a known file that is already mod `id` of the list (`on`: enabled).
     #[error("{name} {version} is already {}", match on {
         true => format!("installed ({id}). Nothing to do."),

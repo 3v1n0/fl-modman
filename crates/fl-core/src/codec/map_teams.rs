@@ -78,6 +78,19 @@ impl MapTeams {
         teams
     }
 
+    /// The named teams a stadium's name points at, best first: a word of their name or stadium.
+    pub fn likely(&self, stadium: &str) -> Vec<Team> {
+        let hint = words(stadium);
+        let shared = |t: &Team| {
+            let own = words(&format!("{} {}", t.name, t.stadium));
+            hint.iter().filter(|w| own.contains(w)).count()
+        };
+        let teams = self.teams().into_iter().map(|t| (shared(&t), t));
+        let mut teams: Vec<_> = teams.filter(|t| t.0 > 0).collect();
+        teams.sort_by_key(|t| std::cmp::Reverse(t.0));
+        teams.into_iter().take(3).map(|t| t.1).collect()
+    }
+
     /// Removes the row lines in `remove` and appends the raw lines `append` after the last
     /// row line (or at the end when there are no rows), so trailing comments stay last.
     pub fn splice(&mut self, remove: &[usize], append: &[&str]) {
@@ -126,11 +139,37 @@ pub fn parse_row(text: &str) -> Option<Vec<String>> {
     (fields.len() >= 4 && !fields[0].is_empty()).then_some(fields)
 }
 
+/// The lowercase words of a name that tell one stadium or team from another.
+fn words(name: &str) -> Vec<String> {
+    const COMMON: [&str; 12] = [
+        "stadium", "stadion", "stadio", "estadio", "estádio", "stade", "arena", "park", "the",
+        "edited", "and", "city",
+    ];
+    let words = name
+        .split(|c: char| !c.is_alphabetic())
+        .map(str::to_lowercase);
+    let telling = |w: &String| w.chars().count() >= 3 && !COMMON.contains(&w.as_str());
+    words.filter(telling).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const FL26: &str = include_str!("../../../../tests/fixtures/fl26/map_teams.txt");
+
+    #[test]
+    fn likely_teams_share_a_telling_word_with_the_stadium_name() {
+        let names = |hint: &str| -> Vec<String> {
+            let teams = MapTeams::parse(FL26).likely(hint);
+            teams.into_iter().map(|t| t.name).collect()
+        };
+        assert_eq!(names("Anfield_2026_Edited"), ["Liverpool"]);
+        assert_eq!(names("Stadio Olimpico by X"), ["Italy NT", "Lazio"]);
+        assert_eq!(names("Ajax new home"), ["Ajax"]);
+        // Words every stadium has, short words and digits point at no team.
+        assert!(names("The Park Stadium 26 v2").is_empty());
+    }
 
     #[test]
     fn fl26_shaped_round_trips() {
