@@ -364,8 +364,8 @@ impl App {
                 self.tab = Tab::Mods;
             }
             // Only a real choice opens the root picker; no candidate is a banner on the browser.
-            Err(Error::AmbiguousRoot(roots)) if roots.len() > 1 => {
-                self.add.stage = add::Stage::Roots(roots)
+            Err(Error::AmbiguousRoot(roots, choices)) if roots.len() > 1 => {
+                self.add.stage = add::Stage::Roots(choices)
             }
             Err(Error::NeedsTeam) => self.add.stage = add::team_stage(self.cache.as_deref()),
             Err(e) => self.error(e.to_string()),

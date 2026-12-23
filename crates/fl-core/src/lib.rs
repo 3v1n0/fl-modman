@@ -19,7 +19,7 @@ pub use adapters::fs::{canonical, sha256_file};
 pub use adapters::{HOST, detect, update};
 pub use codec::graphics;
 pub use domain::{base, build, hash, manifest, paths, plan, release, target};
-pub use error::{Error, Result};
+pub use error::{Choice, Error, Result};
 pub use workspace::{import, settings, usage};
 
 /// With `FL_MODMAN_TIMING` set, prints to stderr the time since the previous call.

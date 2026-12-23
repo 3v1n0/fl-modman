@@ -251,7 +251,7 @@ fn control_characters_in_a_folder_name_never_reach_a_refusal() {
     let Err(e) = import(&mut ws, &pack, Options::default()) else {
         panic!("expected two candidate roots");
     };
-    assert!(matches!(e, fl_core::Error::AmbiguousRoot(_)), "{e}");
+    assert!(matches!(e, fl_core::Error::AmbiguousRoot(..)), "{e}");
     assert!(!e.to_string().contains(char::is_control), "{e:?}");
 }
 

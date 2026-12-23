@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{RichText, Ui};
+use fl_core::Choice;
 use fl_core::Error;
 use fl_core::catalog::Catalog;
 use fl_core::codec::map_teams::{MapTeams, Team};
 use fl_core::error::input;
 use fl_core::import::{Imported, Options, import};
-use fl_core::kinds::Kind;
 use fl_core::manifest::Package;
 
 use crate::app::{App, Cache, home};
@@ -22,7 +22,7 @@ use crate::widgets::{Browser, NumPicker};
 
 pub enum Stage {
     Browse,
-    Roots(Vec<(String, Kind)>),
+    Roots(Vec<Choice>),
     /// A stadium's team, from the names in the base rows' comments.
     Teams(Vec<Team>),
     /// A stadium's team id, typed.
@@ -66,26 +66,32 @@ pub fn team_stage(cache: Option<&Cache>) -> Stage {
     }
 }
 
-/// Whether the roots can import as one mod: none nested, and parts of a mod or a livecpk pack.
-fn can_combine(roots: &[(String, Kind)]) -> bool {
+/// Whether the choices can import as one mod: no variants, none nested, parts or a livecpk pack.
+fn can_combine(choices: &[Choice]) -> bool {
     let inside = |a: &str, b: &str| a == "." || b.starts_with(&format!("{a}/"));
-    let distinct = |key: fn(&(String, Kind)) -> String| {
-        let keys: std::collections::BTreeSet<_> = roots.iter().map(key).collect();
-        keys.len() == roots.len()
+    let distinct = |key: fn(&Choice) -> String| {
+        let keys: std::collections::BTreeSet<_> = choices.iter().map(key).collect();
+        keys.len() == choices.len()
     };
-    let name = |r: &(String, Kind)| r.0.rsplit('/').next().unwrap_or_default().to_lowercase();
-    let nested = roots
-        .iter()
-        .any(|a| roots.iter().any(|b| inside(&a.0, &b.0)));
-    let pack = same_kind(roots) && roots[0].1.describe() == "Livecpk" && distinct(name);
-    roots.len() > 1 && !nested && (distinct(|r| r.1.describe().into()) || pack)
+    let name = |c: &Choice| c.root.rsplit('/').next().unwrap_or_default().to_lowercase();
+    let nested = |a: &Choice| choices.iter().any(|b| inside(&a.root, &b.root));
+    let pack = same_kind(choices) && choices[0].kinds == ["Livecpk"] && distinct(name);
+    let free = !choices.iter().any(|c| c.rival || nested(c));
+    choices.len() > 1 && free && (distinct(|c| c.kinds.join("+")) || pack)
 }
 
-/// Whether every root is of one kind: a pack or variants, not the parts of one mod.
-fn same_kind(roots: &[(String, Kind)]) -> bool {
-    roots
-        .iter()
-        .all(|r| r.1.describe() == roots[0].1.describe())
+/// Whether every choice is of one kind: a pack or variants, not the parts of one mod.
+fn same_kind(choices: &[Choice]) -> bool {
+    choices.iter().all(|c| c.kinds == choices[0].kinds)
+}
+
+/// What a choice's row says beside its folder: its kinds, and that it is a variant.
+fn detail(c: &Choice) -> String {
+    let kinds = c.kinds.join(" + ");
+    match c.rival {
+        true => format!("{kinds}, replaces the same files as another: pick one"),
+        false => kinds,
+    }
 }
 
 fn start(app: &mut App, team: Option<String>) {
@@ -115,7 +121,7 @@ fn start(app: &mut App, team: Option<String>) {
 /// `e` with the source path cut to its file name: the banner shows no user folder.
 fn short_error(e: Error, src: &Path) -> Error {
     match e {
-        Error::AmbiguousRoot(_) | Error::NeedsTeam | Error::Drift(_) => e,
+        Error::AmbiguousRoot(..) | Error::NeedsTeam | Error::Drift(_) => e,
         e => {
             let name = src.file_name().unwrap_or(src.as_os_str()).to_string_lossy();
             input(e.to_string().replace(&src.display().to_string(), &name))
@@ -196,22 +202,22 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             ui::body(ui, |ui| {
                 ui::card(ui, "Several folders look like a mod root", |ui| {
                     if can_combine(&roots) {
-                        let all = roots.iter().map(|r| r.0.clone()).collect();
+                        let all = roots.iter().map(|c| c.root.clone()).collect();
                         let kinds: Vec<String> =
-                            roots.iter().map(|r| format!("{:?}", r.1)).collect();
+                            roots.iter().map(|c| c.kinds.join(" + ")).collect();
                         let label =
                             ["Both (one mod)", "All (one mod)"][usize::from(roots.len() > 2)];
                         let detail = match same_kind(&roots) {
-                            true => "a pack: install every folder; for variants pick one below",
+                            true => "a pack: install every folder",
                             false => &kinds.join(" + "),
                         };
                         if Row::new(label, detail).nav(ui, &mut app.nav) {
                             picked = Some(all);
                         }
                     }
-                    for (root, kind) in &roots {
-                        if Row::new(root, format!("{kind:?}")).nav(ui, &mut app.nav) {
-                            picked = Some(vec![root.clone()]);
+                    for c in &roots {
+                        if Row::new(&c.root, detail(c)).nav(ui, &mut app.nav) {
+                            picked = Some(vec![c.root.clone()]);
                         }
                     }
                 })
@@ -301,7 +307,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fl_core::kinds::KINDS;
 
     #[test]
     fn an_import_error_names_the_file_not_its_folder() {
@@ -318,25 +323,46 @@ mod tests {
     }
 
     #[test]
-    fn all_is_offered_for_parts_of_a_mod_and_for_livecpk_packs() {
-        let (cpk, lua) = (KINDS[0], KINDS[1]);
-        let r = |p: &str, k| (p.to_string(), k);
-        assert!(can_combine(&[r("e/livecpk/e", cpk), r("e/modules", lua)]));
-        assert!(can_combine(&[r("A", cpk), r("B", cpk)]), "a pack");
+    fn all_is_offered_for_parts_of_a_mod_and_for_livecpk_packs_without_variants() {
+        let c = |root: &str, kinds: &[&'static str], rival| Choice {
+            root: root.into(),
+            kinds: kinds.to_vec(),
+            rival,
+        };
+        let (cpk, lua) = (&["Livecpk"][..], &["Lua"][..]);
+        assert!(can_combine(&[
+            c("e/livecpk/e", cpk, false),
+            c("e/modules", lua, false)
+        ]));
         assert!(
-            !can_combine(&[r("EN/menu", lua), r("FR/menu2", lua)]),
+            can_combine(&[c("A", cpk, false), c("B", cpk, false)]),
+            "a pack"
+        );
+        assert!(
+            !can_combine(&[c("A", cpk, true), c("B", cpk, true)]),
+            "variants"
+        );
+        assert!(
+            !can_combine(&[c("EN/m", lua, false), c("FR/n", lua, false)]),
             "lua"
         );
         assert!(
-            !can_combine(&[r("EN/Menu", cpk), r("FR/Menu", cpk)]),
-            "same name"
+            !can_combine(&[c("EN/M", cpk, false), c("FR/M", cpk, false)]),
+            "one name"
         );
-        assert!(!can_combine(&[r("e", cpk), r("e/modules", lua)]), "nested");
         assert!(
-            !can_combine(&[r(".", cpk), r("modules", lua)]),
-            "top holds all"
+            !can_combine(&[c("e", cpk, false), c("e/modules", lua, false)]),
+            "nested"
         );
-        assert!(!can_combine(&[r("e/modules", lua)]));
-        assert!(same_kind(&[r("A", cpk), r("B", cpk)]) && !same_kind(&[r("A", cpk), r("m", lua)]));
+        assert!(
+            !can_combine(&[c(".", cpk, false), c("modules", lua, false)]),
+            "top"
+        );
+        assert!(!can_combine(&[c("e/modules", lua, false)]));
+        assert_eq!(
+            detail(&c("EN", &["Livecpk", "Lua"], false)),
+            "Livecpk + Lua"
+        );
+        assert!(detail(&c("A", cpk, true)).contains("pick one"));
     }
 }

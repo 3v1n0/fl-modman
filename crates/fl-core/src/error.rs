@@ -2,6 +2,36 @@ use std::path::PathBuf;
 
 use crate::workspace::import::printable;
 
+/// One thing the player can pick when import cannot tell the mod root.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// The folder to pass as `--root`: a mod root, or the folder of a whole Sider layout.
+    pub root: String,
+    pub kinds: Vec<&'static str>,
+    /// Whether it replaces the same game files as another choice: variants, pick one.
+    pub rival: bool,
+}
+
+/// The message of an ambiguous root: the candidates, and the variants among the choices.
+fn ambiguous(roots: &[(String, crate::kinds::Kind)], choices: &[Choice]) -> String {
+    let list = |r: &(String, crate::kinds::Kind)| format!("{} ({:?})", printable(&r.0), r.1);
+    let list: Vec<_> = roots.iter().map(list).collect();
+    let rivals: Vec<_> = choices.iter().filter(|c| c.rival).collect();
+    let rivals: Vec<_> = rivals.iter().map(|c| printable(&c.root)).collect();
+    let pick = match rivals.is_empty() {
+        true => String::new(),
+        false => format!(
+            "; these replace the same files, so pick one: {}",
+            rivals.join(", ")
+        ),
+    };
+    format!(
+        "cannot tell the mod root (candidates: {}); re-run with --root <path in the archive> \
+         (repeat it to install several as one mod){pick}",
+        list.join(", ")
+    )
+}
+
 /// Input, manifest or I/O errors.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -34,11 +64,8 @@ pub enum Error {
     )]
     Drift(Vec<String>),
     /// Import could not tell the mod root: the candidate roots and their types.
-    #[error(
-        "cannot tell the mod root (candidates: {}); re-run with --root <path in the archive> (repeat it to install several as one mod)",
-        .0.iter().map(|(r, k)| format!("{} ({k:?})", printable(r))).collect::<Vec<_>>().join(", ")
-    )]
-    AmbiguousRoot(Vec<(String, crate::kinds::Kind)>),
+    #[error("{}", ambiguous(.0, .1))]
+    AmbiguousRoot(Vec<(String, crate::kinds::Kind)>, Vec<Choice>),
     /// Import found one candidate root, but other content beside it would be left out.
     #[error(
         "only {} looks like a mod root, but importing it would leave out: {}; re-run with \

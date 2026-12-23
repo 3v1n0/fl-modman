@@ -473,6 +473,78 @@ fn a_video_is_a_tutorial_only_beside_the_mod_root() {
     assert!(err.contains("cannot tell the mod root"), "{err}");
 }
 
+/// The choices import offers for `files` as a folder named `name`: root, kinds, rival.
+fn offered(name: &str, files: &[(&str, &str)]) -> Vec<(String, String, bool)> {
+    let (_, mut ws) = lab(&format!("imp-{name}"));
+    let src = fresh(&format!("imp-{name}-src")).join(name);
+    write_files(&src, files);
+    let Err(fl_core::Error::AmbiguousRoot(_, choices)) = import(&mut ws, &src, Options::default())
+    else {
+        panic!("{name}: expected a question");
+    };
+    let row = |c: fl_core::Choice| (c.root, c.kinds.join("+"), c.rival);
+    choices.into_iter().map(row).collect()
+}
+
+#[test]
+fn folders_that_replace_the_same_files_are_variants_whatever_their_names() {
+    let files = [
+        ("Kit/Black/common/ref/a.dds", "1"),
+        ("Kit/Purple/common/ref/a.dds", "2"),
+        ("Kit/Bonus Ball/common/ball/b.dds", "3"),
+    ];
+    let got = offered("variants", &files);
+    let row = |root: &str, rival| (root.to_string(), "Livecpk".to_string(), rival);
+    let want = [
+        row("Kit/Black", true),
+        row("Kit/Bonus Ball", false),
+        row("Kit/Purple", true),
+    ];
+    assert_eq!(got, want);
+    let err = refused("variants-msg", &files);
+    assert!(
+        err.contains("replace the same files, so pick one: Kit/Black, Kit/Purple"),
+        "{err}"
+    );
+    // A pack shares nothing: no variants, and the message does not mention them.
+    let pack = [("P/Red/common/r.dds", "1"), ("P/Blue/common/b.dds", "2")];
+    assert!(offered("pack-plain", &pack).iter().all(|c| !c.2));
+    assert!(!refused("pack-msg", &pack).contains("pick one"));
+}
+
+#[test]
+fn whole_layouts_are_offered_as_one_choice_each_and_import_by_their_folder() {
+    let files = [
+        ("EN/livecpk/Menu/common/a.dds", "en"),
+        ("EN/modules/menu.lua", "return {}"),
+        ("EN/content/menu/t.txt", "en"),
+        ("FR/livecpk/Menu/common/a.dds", "fr"),
+        ("FR/modules/menu.lua", "return {}"),
+    ];
+    let got = offered("layouts", &files);
+    let want = [
+        ("EN".to_string(), "Livecpk+Lua+Content".to_string(), true),
+        ("FR".to_string(), "Livecpk+Lua".to_string(), true),
+    ];
+    assert_eq!(got, want);
+    let (_, mut ws) = lab("imp-layouts-pick");
+    let src = fresh("imp-layouts-pick-src").join("Menu");
+    write_files(&src, &files);
+    let opt = Options {
+        roots: &["EN"],
+        ..Default::default()
+    };
+    let m = import(&mut ws, &src, opt).unwrap();
+    assert_eq!(
+        m.files,
+        [
+            "SiderAddons/content/menu/t.txt",
+            "SiderAddons/livecpk/Menu/common/a.dds",
+            "SiderAddons/modules/menu.lua",
+        ]
+    );
+}
+
 /// A RAR5 archive of `files`, written at test time (no third-party archives in the repo).
 fn rar(path: &std::path::Path, files: &[(&str, &str)], password: Option<&str>) {
     let mut b = rars::Builder::new(rars::ArchiveVersion::Rar50)

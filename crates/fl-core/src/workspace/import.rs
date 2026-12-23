@@ -16,7 +16,7 @@ use crate::adapters::fs::{sha256_file, walk_files};
 use crate::base::Snapshot;
 use crate::build::{Conflict, build};
 use crate::catalog::{Catalog, Loader, Release};
-use crate::error::{Error, Result, input, io};
+use crate::error::{Choice, Error, Result, input, io};
 use crate::kinds::{self, JUNK, Kind, Listing, Root};
 use crate::manifest::{FILE_NAME, INDEX, Manifest, Package, PutFile, fold_case};
 use crate::paths::{self, ext};
@@ -171,13 +171,14 @@ fn layout_parent(root: &str) -> Option<String> {
 }
 
 /// The parts of the Sider layout the candidates `found` make, if they are all its folder holds.
-fn sider_layout(top: &Path, found: &[(String, Kind)]) -> Result<Option<Parts>> {
+fn sider_layout(top: &Path, found: &[(String, Kind)], alone: bool) -> Result<Option<Parts>> {
     let mut parents = found.iter().map(|(r, _)| layout_parent(r));
     let Some(Some(p)) = parents.next() else {
         return Ok(None);
     };
-    if parents.any(|q| q.as_ref() != Some(&p)) || (!p.is_empty() && !left_out(top, &p)?.is_empty())
-    {
+    // Other content beside the layout's folder would be left out, unless it is another choice.
+    let partial = alone && !p.is_empty() && !left_out(top, &p)?.is_empty();
+    if parents.any(|q| q.as_ref() != Some(&p)) || partial {
         return Ok(None);
     }
     let dir = top.join(&p);
@@ -241,6 +242,79 @@ fn file_name(p: &Path) -> String {
         .into_owned()
 }
 
+/// What the player can pick among `found`: each root, or the folder of a whole Sider layout.
+fn choices(top: &Path, found: &[(String, Kind)]) -> Result<Vec<Choice>> {
+    let mut units: BTreeMap<String, Vec<(String, Kind)>> = BTreeMap::new();
+    for c in found {
+        let parent = layout_parent(&c.0).filter(|p| !p.is_empty());
+        units
+            .entry(parent.unwrap_or(c.0.clone()))
+            .or_default()
+            .push(c.clone());
+    }
+    // Each choice with the game files it replaces.
+    let mut out: Vec<(Choice, Vec<String>)> = Vec::new();
+    let files = |dir: &Path, kind: &str| -> Vec<String> {
+        // A livecpk folder's name is its own; what it replaces is the path inside it.
+        let prefix = if kind == "Livecpk" { "" } else { kind };
+        let files = payload(dir, kind == "Content").unwrap_or_default();
+        files
+            .iter()
+            .map(|f| format!("{prefix}/{}", lower(f)))
+            .collect()
+    };
+    for (root, members) in units {
+        let layout = match members[0].0 != root {
+            true => sider_layout(top, &members, false)?,
+            false => None,
+        };
+        match layout {
+            Some(parts) => {
+                let kind = |k: &Option<Kind>| k.map_or("", |k| k.describe());
+                let mut kinds: Vec<_> = parts.iter().map(|p| kind(&p.1)).collect();
+                kinds.dedup();
+                let replaced = parts.iter().flat_map(|p| files(&p.0, kind(&p.1))).collect();
+                out.push((
+                    Choice {
+                        root,
+                        kinds,
+                        rival: false,
+                    },
+                    replaced,
+                ));
+            }
+            None => {
+                for (root, k) in members {
+                    let replaced = files(&top.join(&root), k.describe());
+                    let kinds = vec![k.describe()];
+                    out.push((
+                        Choice {
+                            root,
+                            kinds,
+                            rival: false,
+                        },
+                        replaced,
+                    ));
+                }
+            }
+        }
+    }
+    let mut users: BTreeMap<&str, usize> = BTreeMap::new();
+    for f in out.iter().flat_map(|c| &c.1) {
+        *users.entry(f).or_default() += 1;
+    }
+    // Variants: at least half of what a choice replaces, another choice replaces too.
+    let rival = |files: &Vec<String>| {
+        let shared = files.iter().filter(|f| users[f.as_str()] > 1).count();
+        shared > 0 && shared * 2 >= files.len()
+    };
+    let rivals: Vec<bool> = out.iter().map(|c| rival(&c.1)).collect();
+    let choices = out.into_iter().zip(rivals);
+    Ok(choices
+        .map(|((c, _), rival)| Choice { rival, ..c })
+        .collect())
+}
+
 /// The entries of `dir`, sorted.
 fn sorted(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
@@ -291,7 +365,7 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
         found = real;
     }
     let layout = match kind {
-        None => sider_layout(top, &found)?,
+        None => sider_layout(top, &found, true)?,
         Some(_) => None,
     };
     // One candidate is the root when everything beside it on the way down is documentation or
@@ -304,7 +378,8 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
         }
     } else if !found.is_empty() {
         found.sort_by(|a, b| a.0.cmp(&b.0));
-        Err(Error::AmbiguousRoot(found))
+        let choices = choices(top, &found)?;
+        Err(Error::AmbiguousRoot(found, choices))
     } else if kind.is_some() {
         Ok(reached)
     } else {
@@ -740,13 +815,23 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     };
     let roots = match opt.roots {
         [] => find_root(&top, base, &ws.t, opt.kind)?,
-        roots => Roots {
-            dirs: roots
-                .iter()
-                .map(|r| paths::normalize(r).map(|r| (top.join(r), None)))
-                .collect::<Result<Vec<_>>>()?,
-            fallback: None,
-        },
+        roots => {
+            let mut dirs = Vec::new();
+            for r in roots {
+                let dir = top.join(paths::normalize(r)?);
+                // A given folder that is no mod root itself is searched: a whole Sider layout.
+                let plain = opt.kind.is_some() || !dir.is_dir();
+                match plain || kinds::detect(&listing(&dir, base, &ws.t)?).is_some() {
+                    true => dirs.push((dir, None)),
+                    false => match find_root(&dir, base, &ws.t, None) {
+                        Ok(found) => dirs.extend(found.dirs),
+                        Err(_) => dirs.push((dir, None)),
+                    },
+                }
+            }
+            let fallback = None;
+            Roots { dirs, fallback }
+        }
     };
     let package = |roots: Parts| {
         let _ = fs::remove_dir_all(&out);
