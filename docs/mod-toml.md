@@ -12,6 +12,7 @@ exe = "<sha256 hex>"          # optional guard: on any other FL_2027.exe the mod
 cpk_root = ['.\livecpk\Camp Nou']           # sider.ini cpk.root lines; must start with .\
 lua_module = ["Camp.lua"]                   # sider.ini lua.module lines
 map_teams = ["108, 002, Camp Nou, Camp Nou # Barcelona"]   # map_teams.txt rows, one per team id
+kit_map = ['197, "Fenerbahce"']                           # kit map rows: team id, folder under @kits
 hide = ["@data/dt18_all.cpk"]               # stock game files the mod removes (kept for undo); before any [[put]]
 
 [[put]]                       # copy a file, or a folder when `from` ends in /
@@ -28,6 +29,8 @@ Roots (`targets/fl27.toml`): `@game`, `@sider`, `@livecpk`, `@modules`, `@stadiu
 | livecpk | `[[put]]` folder → `@livecpk/<Name>/`, plus `cpk_root = ['.\livecpk\<Name>']` |
 | Lua module | `[[put]]` `.lua`/`.ini` files → `@modules/`, plus `lua_module = [...]` |
 | Stadium | `[[put]]` folder → `@stadiums/<Name>/`, plus one `map_teams` row with the team id |
+| Kits | `[[put]]` folder → `@kits/<Team>/`, plus one `kit_map` row with the team id |
+| Faces | `[[put]]` folder → `@livecpk/Faces/Asset/model/character/face/real/`, plus `cpk_root` |
 | `download/*.cpk` replacement | `[[put]]` file → `@download/<file>.cpk` (the base file is the original kept for undo) |
 | Loose files in the game root | `[[put]]` file → `@game/<file>` (e.g. ReShade's `dxgi.dll`) |
 
@@ -41,7 +44,10 @@ Roots (`targets/fl27.toml`): `@game`, `@sider`, `@livecpk`, `@modules`, `@stadiu
   (case-insensitive, `/` = `\`) is left where it is.
 - A `map_teams` row replaces every other row of its team, base rows included (Sider would pick one at random). A base
   row equal to it (same slot, name and folder) stays in place.
-- A put may not target `sider.ini`, `map_teams.txt` or a user path (logs, caches, `ReShade.ini`, …).
+- A `kit_map` row replaces every other row of its team in the kit map, base rows included; its folder must be inside
+  `@kits` (no `..`, no drive).
+- A put may not target `sider.ini`, `map_teams.txt` or a user path; a put on the kit `map.txt` is kept for mods of
+  older versions and cannot be combined with `kit_map` rows of another mod (logs, caches, `ReShade.ini`, …).
 - `hide` removes stock game files (files of the base snapshot) while the mod is on: the original is kept in
   `originals/` and comes back when the mod is switched off. It may not name a managed document, a folder, a path
   the same mod puts, or the game exe or version file (`FL_2027.exe`, `version.ini`, any case). A path the game did not have at init is a no-op ("already absent") while it is still absent; if

@@ -64,6 +64,18 @@ pub struct Plan {
     pub warnings: Vec<String>,
 }
 
+/// The documents of this workspace: the kit map only once the base or a mod knows it.
+pub fn managed<'a>(
+    t: &'a Target,
+    base: &Snapshot,
+    packages: &BTreeMap<String, Package>,
+) -> Vec<&'a String> {
+    let rows = |p: &Package| !p.manifest.kit_map.is_empty();
+    let kits = base.files.contains_key(&t.kit_map) || packages.values().any(rows);
+    let docs = t.docs().into_iter();
+    docs.filter(|d| **d != t.kit_map || kits).collect()
+}
+
 /// Diffs `desired` against `current` (a scan of the tree as it is now). Only base paths and
 /// paths some known package (enabled or not) puts may be deleted; anything else is left as is.
 pub fn plan(
@@ -77,7 +89,7 @@ pub fn plan(
         .files
         .keys()
         .chain(packages.values().flat_map(|p| p.puts.keys()))
-        .chain([&target.sider_ini, &target.map_teams])
+        .chain(managed(target, base, packages))
         .collect();
     let want = desired.manifest();
     let (mut dels, mut puts, mut docs) = (vec![], vec![], vec![]);

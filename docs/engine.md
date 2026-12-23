@@ -10,7 +10,7 @@ engine behind the future GUI and a dev/test tool, not a polished user interface.
 | Path | Contents |
 |---|---|
 | `state.toml` | `format` (see [Formats and migrations](#formats-and-migrations)), `game`, `prefix`, `base` (snapshot file), `mods` (ordered list), `disabled` (set). |
-| `base-<id>.json` | Base snapshot (schema 2): path → size + mtime, plus a BLAKE3 once the file was hashed; `sider.ini`/`map_teams.txt` text (and hash), exe SHA-256. Taken as-is at init without reading other file contents (58,601 files took 462 s when init hashed them all); hand-installed mods are frozen into it (Q8). A plan hashes the base files it replaces or removes, and apply saves those hashes into the same file (the id stays). `accept-drift` writes a new one. Size and mtime come from the directory entry (`read_dir` at init, `FindFirstFileW` for a single path on Windows, `lstat` on Linux), so init and plans read the same value and on Windows no file is opened (Defender scans each open). Schema 1 (every file hashed, no mtime, format 1) is turned into schema 2 when the workspace is opened. |
+| `base-<id>.json` | Base snapshot (schema 2): path → size + mtime, plus a BLAKE3 once the file was hashed; `sider.ini`/`map_teams.txt`/kit `map.txt` text (and hash), exe SHA-256. Taken as-is at init without reading other file contents (58,601 files took 462 s when init hashed them all); hand-installed mods are frozen into it (Q8). A plan hashes the base files it replaces or removes, and apply saves those hashes into the same file (the id stays). `accept-drift` writes a new one. Size and mtime come from the directory entry (`read_dir` at init, `FindFirstFileW` for a single path on Windows, `lstat` on Linux), so init and plans read the same value and on Windows no file is opened (Defender scans each open). Schema 1 (every file hashed, no mtime, format 1) is turned into schema 2 when the workspace is opened. |
 | `mods/<id>/` | Payload + `mod.toml` (`docs/mod-toml.md`). The id is the folder name. Immutable once imported. |
 | `mods/<id>/index.json` | Payload index: path → BLAKE3 + size, written at import (Q20a). Plan, conflicts and the GUI read it and never rehash payloads; a mod without one gets it built once on first load. |
 | `originals/<path>` | A base file, kept once just before a mod first replaces or hides it. Undo copies it back. |
@@ -26,7 +26,7 @@ fl-modman detect [--all]                 # candidates: game folders (FL_2027.exe
                                          # --all searches every drive (Windows) or home and the mount points (Linux)
 fl-modman init <game> [--prefix <pfx>]   # workspace + base snapshot
 export FL_MODMAN=<workspace>             # or pass -w <workspace> to every command below
-fl-modman import <archive|dir> [--type livecpk|lua|stadium|download|loose] [--team <id|name>[,<slot>]] [--root <path>]...
+fl-modman import <archive|dir> [--type livecpk|lua|faces|kits|stadium|download|loose] [--team <id|name>[,<slot>]] [--root <path>]...
                  [--manifest <mod.toml>]  # e.g. catalog/<id>/mod.toml instead of a generated one
                  [--update <id>]          # the new version of <id>: takes its place, <id> is switched off
 fl-modman list [--versions]              # position, on/off, id; --versions adds each mod's version
@@ -174,16 +174,16 @@ the in-process code cannot open (a 7z renamed to `.rar`), is refused with "could
 with 7-Zip or WinRAR and add the folder". An archive that would unpack to more than 64 GiB or 200,000 entries is
 refused (declared sizes first, then the bytes actually written). Root detection
 descends single wrapper folders, ignores readme/image files, and stops at the first level that looks like one of the
-five types (Q7), case-insensitively, the most confident kind winning: `download/*.cpk` names present in the base →
+kinds (Q7; faces, kits and the one-slot stadium rule are described below), case-insensitively, the most confident kind winning: `download/*.cpk` names present in the base →
 download; `.lua` files → lua module (every top-level `.lua` becomes a `lua.module`); a `stadium*` entry, or livecpk
 folders next to a Stadium Server `AddOn/` → stadium (needs `--team`, an id or a team name from the base rows' `# Name`
 comments or the team table; the slot defaults to the most frequent `bg/stNNN/`
 folder in the mod, e.g. `model/bg/st009/`, then to the team's base `map_teams` row; import prints the row); a livecpk top folder (`targets/fl27.toml` `livecpk_dirs`) → livecpk; a `.dll`/`.asi` or a file named like a
 game-root file → loose. Otherwise it searches up to four levels below the folder where the single wrapper folders end (with `--type`, four levels below the archive top, so the wrapper folder stays the root); a candidate holding only documentation or media is dropped while another one exists; one candidate root is used (the output names it) only when everything beside it on the way down is documentation, media or the mod's own install scripts (`.txt .md .pdf .doc .docx .rtf .html .htm .url`, `.png .jpg .jpeg .gif .bmp .webp`, `.bat .cmd .ps1 .sh`, or folders of only those, or a video file `.mp4 .mkv .avi .mov .webm` lying there; fl-modman does what the scripts do), else import refuses, naming the candidate and the entries it would leave out and pointing to `--root` (repeatable) and `--manifest`; the parts of one Sider layout import together (next paragraph); other sets of several candidates fail with the candidates for `--root`, and none fails with the entries it saw (the first 8) and a pointer to `--type` and `catalog/EXCLUDED.md`; `--type` without `--root` then takes the folder the wrapper folders lead to. `--root` given more than once imports
 roots that do not overlap as one mod (e.g. `eFutsal/livecpk/efutsal` + `eFutsal/modules`): each root is laid out by its
-own kind and the `mod.toml` holds the union of their `put`, `cpk_root`, `lua_module` and `map_teams`, the shape of the
+own kind and the `mod.toml` holds the union of their `put`, `cpk_root`, `lua_module`, `map_teams` and `kit_map`, the shape of the
 catalog's multi-part mods (`catalog/referee-kit-server-2526/mod.toml`); two roots putting the same path are refused. `--team` on anything but a generated
-stadium manifest is an error. `--manifest` copies the given `mod.toml` instead of generating one; it must load against
+stadium or kits manifest is an error. `--manifest` copies the given `mod.toml` instead of generating one; it must load against
 the payload as staged (every `put.from` matches a file; a folder of loose files is staged under `game/`), and when a `from` matches nothing the error lists the staged top folders. The mod is built in `staging/` and moved to `mods/` only once its
 `mod.toml` loads; it is enabled at the bottom of the list.
 
@@ -221,6 +221,38 @@ roots (32 files, 256 KB each at most, a file named `read*` first in its folder).
 another variant, are not read. The modules those lines name trade places among themselves into the order written;
 every other module stays where it was, so a readme that names one module changes nothing. The lines add no module and
 remove none.
+
+**Faces.** A root holding only folders named by a player id (2 to 7 digits), one of them with a `#Win/` folder, is
+`Faces`: its folders go to `@livecpk/Faces/Asset/model/character/face/real/` and the mod adds
+`cpk.root = ".\livecpk\Faces"`, the layout the catalog's face mods use.
+
+**Kits.** A folder with `order.ini` or `gk_order.ini`, at least one folder, no other file than notes and no livecpk content is a team's kits. It goes to
+`@kits/<folder>/` (`SiderAddons/content/kits/`), with the folder name in plain ASCII (other characters become `_`): the
+game's `common\kits.lua` reads the map with the system code page; a name that had such characters becomes `team <id>`, so
+two teams never share a folder. The mod adds the kit map row `<teamId>, "<folder>"`.
+The team id is the one most texture names carry (`u0197p1.ftex` is team 197), else `--team <id|name>` (a name of the
+bundled team table); the GUI asks with the team picker. The league folder
+around the teams is dropped. A pack's own `map.txt` and `config.txt` beside the team folders are left out: the row is
+written by fl-modman. As with stadiums, the last kit mod of a team replaces every other row of that team.
+A mod may still put the kit map file itself, as packs imported by older versions do (a Sider layout with
+`content/kits/map.txt` imports whole, as before): while such a mod is enabled the map is that mod's file, and a mod
+with `kit_map` rows is refused with "<mod> installs its own kit map: switch it off to install kits".
+A kit map the player made after `init`, in a game that had none, is not fl-modman's until a mod with `kit_map` rows is
+in the list: without one it is never planned, checked or deleted. A folder named like a file of the kit folder
+(`map.txt`) is installed as `team <id>`, and no put may go below a managed document's path.
+
+**Faces or kits in several folders** (a facepack with a folder per player, a league of team folders) import as one
+mod with no question, each folder a root (also with `--type faces` or `--type kits`). Notes and pictures beside
+those folders are left out; any other content beside them refuses the import and names it, as for a single root.
+
+**A stadium without `AddOn/`.** Livecpk content with the models of exactly one stadium slot
+(`Asset/model/bg/stNNN/`) and no player models (`Asset/model/character/`) is a Stadium Server stadium and asks for
+its team; with several slots, or inside the `livecpk/` folder of a Sider layout, it stays a livecpk. `--type livecpk` installs it as a livecpk.
+
+**Archives in archives.** When the extracted archive holds only archives (zip, 7z, rar), notes, pictures and macOS metadata (`__MACOSX/`, `._*`), each inner
+archive is extracted into a folder of its name beside it and removed, one level down, at most 500. The inner archives
+share the limits of the outer one (64 GiB, 200,000 entries: every archive is charged the entries and bytes it writes, folders and overwritten entries included) and get the same
+check for links. An archive that also holds mod files keeps its inner archives as files.
 
 **Choices and variants.** When import asks, it also works out what the player can pick: each candidate root, or the
 folder of a whole Sider layout (`EN/` holding `livecpk/<name>/` + `modules/`), which `--root EN` then imports with all
@@ -404,7 +436,8 @@ published one.
 | Format | Written by | Differences |
 |---|---|---|
 | 1 | v0.3.0 | Base snapshot schema 1: every file hashed, no mtime. `init` writes `hashes.json`. |
-| 2 | v0.4.x and later | Base snapshot schema 2: size and mtime, a hash once a plan touched the file. Optional `hidden` in history, `hide` in `mod.toml`; `index.json` entries must have a hash. |
+| 2 | v0.4.x to v0.5.x | Base snapshot schema 2: size and mtime, a hash once a plan touched the file. Optional `hidden` in history, `hide` in `mod.toml`; `index.json` entries must have a hash. |
+| 3 | v0.6.0 | The kit map (`SiderAddons/content/kits/map.txt`) is a managed document: base snapshots hold its text, `mod.toml` may have `kit_map`. The step from 2 reads the map from the game and keeps its text and hash in each base snapshot that saw the file as it is now (same hash, or same size and mtime when it was never hashed). The step refuses to run while the game folder is not reachable. A map that changed since stays a plain file and importing kits is refused until `accept-drift` takes the map as it is now. A base snapshot that does not read is skipped. |
 
 v0.3.0 and v0.4.x did not write `format`: a `state.toml` without it gets the schema of its base snapshot (1 or 2).
 
@@ -440,14 +473,14 @@ it. The public API stays flat (`fl_core::{build, plan, manifest, import, setting
 |---|---|---|
 | `catalog.rs`, `build.rs` | | The catalog's releases: `releases.toml` parsing and checks, lookup by SHA-256, the copy embedded at build time. |
 | `domain/` | `paths target base build plan manifest hash release` | Pure model: no filesystem, no processes. `targets/fl27.toml`, tree manifests and the base snapshot type, `mod.toml` → `Package` (`Package::new` validates), build (desired tree, documents, conflicts), plan; the release JSON, version order and package per platform. |
-| `kinds/` | `livecpk lua stadium download loose` | One `ModKind` per mod type: `detect` (confidence that an extracted root is this kind), `contribute` (payload layout, puts, `cpk_root`/`lua_module`/`map_teams`), `describe` (label, `--type` value). `KINDS` is a static registry; no runtime loading. |
+| `kinds/` | `livecpk lua face kits stadium download loose` | One `ModKind` per mod type: `detect` (confidence that an extracted root is this kind), `contribute` (payload layout, puts, `cpk_root`/`lua_module`/`map_teams`/`kit_map`), `describe` (label, `--type` value). `KINDS` is a static registry; no runtime loading. |
 | `codec/` | `sider_ini map_teams settings_dat graphics` | Byte-exact codecs (`render(parse(x)) == x`; binary files write only documented bytes). |
 | `ports.rs` | | `Host`: the game-running check and archive extraction, the two things a Windows build would replace. |
 | `adapters/` | `linux fs detect update` | The Linux `Host` (`/proc`, in-process zip/7z/rar), the filesystem edge (atomic writes, hardlink-or-copy, walk, hashing: plain functions, `std::fs` is already portable), game discovery, the update download (`curl`) and file swap. |
 | `workspace/` | `mod migrate apply scan index import settings usage` | State, history and generations; format migrations; apply/recover/restore/rollback/accept-drift with the drift check; cached scans and the base snapshot; `index.json` and package loading; import; `settings.dat` + `GRAPHICS000000` files; disk usage. |
 
 **Add a mod kind:** write `kinds/<kind>.rs` with a unit struct implementing `ModKind` (`detect` returns 0 or a
-confidence: download 50, lua 40, stadium 30, livecpk 20, loose 10; `contribute` usually calls `folder`), add
+confidence: download 50, lua 40, stadium 30, faces 25, kits 25, livecpk 20, loose 10; `contribute` usually calls `folder`), add
 `<kind>::<Kind>` to the `registry!` list in `kinds/mod.rs`, and add an import test. Build, plan and apply need no change.
 
 ```sh

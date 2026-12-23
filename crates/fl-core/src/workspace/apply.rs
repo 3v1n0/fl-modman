@@ -6,7 +6,7 @@ use std::fs;
 
 use super::{Generation, Status, Workspace, scan};
 use crate::adapters::fs::{place, tmp_path, write_atomic, write_toml};
-use crate::base::{Snapshot, TreeManifest};
+use crate::base::{FileHash, Snapshot, TreeManifest};
 use crate::build::{Desired, build};
 use crate::error::{Error, Result, input, io};
 use crate::manifest::{Package, fold_case};
@@ -53,7 +53,7 @@ impl Workspace {
         let owned: BTreeSet<String> = owned.collect();
         crate::lap("history");
         let puts = pkgs.values().flat_map(|p| p.puts.keys());
-        let docs = [&self.t.sider_ini, &self.t.map_teams];
+        let docs = crate::plan::managed(&self.t, &base, &pkgs);
         // Base keys too: a hidden file is expected absent, but must be seen if it is back.
         let known = base
             .files
@@ -76,7 +76,10 @@ impl Workspace {
             let ignored = t.drift_ignored(p) && cur.contains_key(p);
             let owned = last.owns(p) || owned.contains(p);
             let untouched = !owned && base.files.contains_key(p);
-            !((ignored || untouched) && b3(&expected, p) == b3(&want, p))
+            // A kit map fl-modman never wrote is the player's: it is never deleted.
+            let theirs = matches!(op, Op::Del { .. }) && p == t.kit_map && !owned;
+            let theirs = theirs && !base.files.contains_key(p);
+            !theirs && !((ignored || untouched) && b3(&expected, p) == b3(&want, p))
         });
         let touched = plan.ops.iter().map(Op::path);
         // Every hide is a drift path: a stock file already missing when first hidden is drift
@@ -332,7 +335,23 @@ impl Workspace {
             };
             let _ = fs::remove_file(self.dir.join("originals").join(p));
         }
-        let changed = |p: &str| c.drift.iter().any(|d| d == p);
+        // A kit map whose text was never kept is taken as it is now too.
+        let map = &self.t.kit_map.clone();
+        let unkept = c.base.files.contains_key(map) && !c.base.docs.contains_key(map);
+        // Not while a mod puts or hides it: the game's file is then that mod's, or absent.
+        let owns = |p: &Package| p.puts.contains_key(map) || p.hides.contains(map);
+        let unkept = unkept && !self.packages()?.values().any(owns);
+        let size = fs::metadata(self.state.game.join(map)).map(|m| m.len());
+        if let (true, Ok(size)) = (unkept, &size) {
+            let size = *size;
+            let taken = FileHash {
+                size,
+                ..Default::default()
+            };
+            c.base.files.insert(map.clone(), taken);
+        }
+        let unkept = unkept && size.is_ok();
+        let changed = |p: &str| c.drift.iter().any(|d| d == p) || (unkept && p == map);
         c.base.refresh(&self.state.game, &self.t, changed)?;
         self.save_base(&c.base)?;
         let mut g = self.last()?.unwrap_or_default();

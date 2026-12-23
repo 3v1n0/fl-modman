@@ -12,6 +12,31 @@ use super::{Eol, Line, dominant_eol, fix_terminators, join_lines, split_lines};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapTeams {
     lines: Vec<Line>,
+    rows: Rows,
+}
+
+/// What the rows of a map are, and the `mod.toml` field that holds a mod's rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rows {
+    Stadiums,
+    Kits,
+}
+
+impl Rows {
+    pub fn field(self) -> &'static str {
+        match self {
+            Rows::Stadiums => "map_teams",
+            Rows::Kits => "kit_map",
+        }
+    }
+
+    /// The fields of a row line, or `None` if the line is not a row.
+    pub fn parse(self, line: &str) -> Option<Vec<String>> {
+        match self {
+            Rows::Stadiums => parse_row(line),
+            Rows::Kits => parse_kit_row(line),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,9 +71,14 @@ impl Team {
 
 impl MapTeams {
     pub fn parse(text: &str) -> Self {
-        MapTeams {
-            lines: split_lines(text),
-        }
+        let (lines, rows) = (split_lines(text), Rows::Stadiums);
+        MapTeams { lines, rows }
+    }
+
+    /// The kit server map: its rows are `teamId, "folder"` ([`parse_kit_row`]).
+    pub fn kits(text: &str) -> Self {
+        let (lines, rows) = (split_lines(text), Rows::Kits);
+        MapTeams { lines, rows }
     }
 
     pub fn render(&self) -> String {
@@ -60,7 +90,7 @@ impl MapTeams {
             .iter()
             .enumerate()
             .filter_map(|(i, l)| {
-                let fields = parse_row(&l.text)?;
+                let fields = self.rows.parse(&l.text)?;
                 Some(Row {
                     line: i,
                     key: normalize_key(&fields[0]),
@@ -80,7 +110,8 @@ impl MapTeams {
                 continue;
             };
             if teams.iter().all(|t| t.id != r.key) {
-                let (id, stadium) = (r.key, r.fields[2].clone());
+                let stadium = r.fields.get(2).cloned().unwrap_or_default();
+                let id = r.key;
                 teams.push(Team {
                     id,
                     name: name.into(),
@@ -131,6 +162,19 @@ pub fn normalize_key(field: &str) -> String {
 /// The part of a row that `stadiums.lua` compares for duplicates: slot, name, folder.
 pub fn row_identity(fields: &[String]) -> &[String] {
     &fields[1..fields.len().min(4)]
+}
+
+/// The team id and folder of a kit map line (`197, "Liga\Team"`), as `kits.lua` reads it.
+pub fn parse_kit_row(text: &str) -> Option<Vec<String>> {
+    let t = text.trim_start_matches('\u{feff}').trim();
+    let (id, path) = t.split_once(',')?;
+    let (id, path) = (id.trim(), path.trim());
+    let path = match path.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next().unwrap_or_default(),
+        None => path,
+    };
+    let row = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && !path.trim().is_empty();
+    row.then(|| vec![id.to_string(), path.trim().to_string()])
 }
 
 /// The trimmed fields of a row line, or `None` if the line is not a row.

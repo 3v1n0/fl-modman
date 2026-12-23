@@ -100,6 +100,9 @@ pub enum Error {
     /// Import of a stadium without a team.
     #[error("a stadium needs --team <id>[,<slot>]{}", likely(.0))]
     NeedsTeam(Vec<crate::codec::map_teams::Team>),
+    /// Import of kits whose texture names carry no team id.
+    #[error("cannot tell the team of these kits: pass --team <id or name>{}", likely(.0))]
+    NeedsKitTeam(Vec<crate::codec::map_teams::Team>),
     /// Import of a stadium whose team has no row to take the stadium slot from.
     #[error("team {0} has no base row: use --team {0},<slot>")]
     NeedsSlot(String),

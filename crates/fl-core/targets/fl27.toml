@@ -6,6 +6,7 @@ version_file = "version.ini"          # content "27.1.0" on the Ally
 sider_dir = "SiderAddons"             # cpk.root entries resolve against this folder (F1)
 sider_ini = "SiderAddons/sider.ini"
 map_teams = "SiderAddons/content/stadiums/map_teams.txt"
+kit_map = "SiderAddons/content/kits/map.txt"   # read by common\kits.lua on FL27
 
 # Files the game or the user rewrite: never scanned, never written by a mod (F7).
 user_paths = [
@@ -37,5 +38,6 @@ sider = "SiderAddons"
 livecpk = "SiderAddons/livecpk"
 modules = "SiderAddons/modules"
 stadiums = "SiderAddons/content/stadiums"   # confirmed by Camp Nou on FL27 (design §11)
+kits = "SiderAddons/content/kits"
 download = "download"
 data = "Data"

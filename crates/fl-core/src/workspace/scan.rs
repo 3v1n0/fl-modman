@@ -211,7 +211,7 @@ impl Snapshot {
             fs::read(&p).map_err(io(&p))
         };
         // The documents are read anyway, so their hashes are always known.
-        for doc in [&t.sider_ini, &t.map_teams].into_iter().filter(|d| only(d)) {
+        for doc in t.docs().into_iter().filter(|d| only(d)) {
             match self.files.get_mut(doc) {
                 Some(f) => {
                     let bytes = read(doc)?;

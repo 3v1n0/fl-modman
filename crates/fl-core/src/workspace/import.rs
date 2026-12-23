@@ -56,6 +56,8 @@ pub struct Imported {
     pub absent: Vec<String>,
     /// The `map_teams` rows the mod adds (a stadium's team and slot).
     pub map_teams: Vec<String>,
+    /// The kit map rows the mod adds (a team and its kit folder).
+    pub kit_map: Vec<String>,
     /// Conflicts with the enabled mods; the new mod is the lowest, so it wins.
     pub conflicts: Vec<Conflict>,
     /// The catalog release the archive was recognised as.
@@ -122,12 +124,36 @@ fn listing<'a>(dir: &Path, base: &'a Snapshot, t: &'a Target) -> Result<Listing<
     }
     files.sort();
     dirs.sort();
+    let at = dir.to_path_buf();
     Ok(Listing {
         files,
         dirs,
         base,
         t,
+        below: Box::new(move |sub| folders_below(&at, sub)),
     })
+}
+
+/// The folder names inside `dir/sub`, each part of `sub` matched whatever its case.
+fn folders_below(dir: &Path, sub: &str) -> Vec<String> {
+    let real = |p: &PathBuf| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    let mut at = dir.to_path_buf();
+    for part in sub.split('/') {
+        // The exact name first: listing the folder for each of many names would be quadratic.
+        let exact = at.join(part);
+        let named = |e: &PathBuf| real(e) && file_name(e).eq_ignore_ascii_case(part);
+        let other = || sorted(&at).unwrap_or_default().into_iter().find(named);
+        match Some(exact).filter(real).or_else(other) {
+            Some(next) => at = next,
+            None => return Vec::new(),
+        }
+    }
+    let inside = sorted(&at).unwrap_or_default();
+    inside
+        .iter()
+        .filter(|e| real(e))
+        .map(|e| file_name(e))
+        .collect()
 }
 
 /// How many folders below the start the search for mod roots goes.
@@ -216,7 +242,10 @@ fn sider_layout(
             "livecpk" if real_dir(&e) => {
                 for c in sorted(&e)? {
                     let taken = LAYOUT.contains(&file_name(&c).to_ascii_lowercase().as_str());
-                    match (part(&c, "Livecpk"), is_doc(&c)?) {
+                    // Inside `livecpk/` a folder with one stadium slot is a livecpk of the layout.
+                    let own = part(&c, "Stadium").filter(|_| !names_stadium(&c));
+                    let as_livecpk = part(&c, "Livecpk").or(own.map(|_| kinds::LIVECPK));
+                    match (as_livecpk, is_doc(&c)?) {
                         (Some(k), _) if !taken && real_dir(&c) => parts.push((c, Some(k))),
                         (None, true) => {}
                         _ => return Ok(None),
@@ -232,6 +261,15 @@ fn sider_layout(
     parts.extend(module);
     parts.extend(content);
     Ok((others && parts.len() > 1).then_some(parts))
+}
+
+/// Whether `dir` holds an entry a Stadium Server stadium has: `stadium*` or `AddOn`.
+fn names_stadium(dir: &Path) -> bool {
+    let named = |p: PathBuf| {
+        let name = lower(&file_name(&p));
+        name.starts_with("stadium") || name == "addon"
+    };
+    sorted(dir).is_ok_and(|entries| entries.into_iter().any(named))
 }
 
 fn lower(s: &str) -> String {
@@ -446,6 +484,19 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
     if !real.is_empty() {
         found = real;
     }
+    // Faces or kits in several folders are one mod: each folder has its own player or team.
+    let set = |name: &str| found.iter().all(|(_, k)| k.describe() == name);
+    let wanted = kind.is_none_or(|k| set(k.describe()));
+    if wanted && found.len() > 1 && (set("Faces") || set("Kits")) {
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        let left = beside_roots(top, &found)?;
+        if !left.is_empty() {
+            return Err(Error::PartialRoot(found[0].0.clone(), cap(left)));
+        }
+        let dirs = found.iter().map(|(r, k)| (top.join(r), Some(*k))).collect();
+        let fallback = None;
+        return Ok(Roots { dirs, fallback });
+    }
     let layout = match kind {
         None => sider_layout(top, &found, true)?,
         Some(_) => None,
@@ -549,6 +600,23 @@ fn entries(top: &Path, dir: &Path) -> Result<Vec<String>> {
     Ok(cap(out))
 }
 
+/// What importing every root of `found` would leave out, sorted.
+fn beside_roots(top: &Path, found: &[(String, Kind)]) -> Result<Vec<String>> {
+    let mut out = BTreeSet::new();
+    for (root, _) in found {
+        out.extend(left_out(top, root)?);
+    }
+    let holds_root = |e: &String| {
+        let dir = e.trim_end_matches('/');
+        let inside = |r: &str| {
+            r.strip_prefix(dir)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        found.iter().any(|(r, _)| inside(r))
+    };
+    Ok(out.into_iter().filter(|e| !holds_root(e)).collect())
+}
+
 /// The first 8 of `out`, then how many more there are.
 fn cap(mut out: Vec<String>) -> Vec<String> {
     if out.len() > 8 {
@@ -597,10 +665,20 @@ fn merge(parts: Vec<Result<Manifest>>) -> Result<Manifest> {
     let mut all = Manifest::default();
     for m in parts {
         let m = m?;
-        all.put.extend(m.put);
-        all.cpk_root.extend(m.cpk_root);
+        // Several roots of one kind share their put and their `cpk.root`.
+        for put in m.put {
+            if !all.put.iter().any(|p| p.from == put.from && p.to == put.to) {
+                all.put.push(put);
+            }
+        }
+        for root in m.cpk_root {
+            if !all.cpk_root.contains(&root) {
+                all.cpk_root.push(root);
+            }
+        }
         all.lua_module.extend(m.lua_module);
         all.map_teams.extend(m.map_teams);
+        all.kit_map.extend(m.kit_map);
     }
     Ok(all)
 }
@@ -853,9 +931,9 @@ fn stage(
         (Some(text), None) => text,
         (None, _) => {
             let m = manifest?;
-            if team.is_some() && m.map_teams.is_empty() {
+            if team.is_some() && m.map_teams.is_empty() && m.kit_map.is_empty() {
                 return Err(input(format!(
-                    "--team is for stadiums, and this mod is {kind:?}: pass --type stadium if it is one"
+                    "--team is for stadiums and kits, and this mod is {kind:?}: pass --type stadium if it is one"
                 )));
             }
             toml::to_string(&m).expect("manifest serializes")
@@ -1004,6 +1082,7 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let root: Vec<String> = dirs.iter().map(|d| rel(&top, d)).collect();
     let (files, root) = (pkgs[&id].puts.keys().cloned().collect(), root.join(" + "));
     let map_teams = pkgs[&id].manifest.map_teams.clone();
+    let kit_map = pkgs[&id].manifest.kit_map.clone();
     let (hidden, absent) = pkgs[&id]
         .hides
         .iter()
@@ -1017,6 +1096,7 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let clean = |names: Vec<String>| names.iter().map(|n| printable(n)).collect();
     let (files, hidden, absent, map_teams) =
         (clean(files), clean(hidden), clean(absent), clean(map_teams));
+    let kit_map = clean(kit_map);
     Ok(Imported {
         tied,
         guessed,
@@ -1027,6 +1107,7 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         hidden,
         absent,
         map_teams,
+        kit_map,
         conflicts,
         release: known,
     })
