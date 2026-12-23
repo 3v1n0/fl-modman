@@ -162,7 +162,7 @@ fn kind(app: &App, id: &str) -> String {
 }
 
 /// The lines of the pitch, attack first.
-const LINES: [&str; 5] = ["Stadium", "Lua", "Livecpk", "Download", "Loose"];
+const LINES: [&str; 6] = ["Stadium", "Kits", "Lua", "Livecpk", "Download", "Loose"];
 const PAGE: usize = 6;
 const ROW: f32 = 40.0;
 const CUT: f32 = 14.0;

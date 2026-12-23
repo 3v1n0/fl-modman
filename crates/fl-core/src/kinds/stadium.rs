@@ -6,14 +6,14 @@ use crate::codec::map_teams::{MapTeams, Team, known, likely, normalize_key};
 pub struct Stadium;
 
 impl ModKind for Stadium {
-    /// A `stadium*` entry, or livecpk content with the Stadium Server `AddOn/` folder or the
-    /// models of exactly one stadium slot (above livecpk, which would take its `common/`).
+    /// A `stadium*` entry, or livecpk content with `AddOn/` or one slot's models (docs/engine.md).
     fn detect(&self, top: &Listing) -> u8 {
         let named = |n: &String| n.to_ascii_lowercase().starts_with("stadium");
         let addon = top.dirs.iter().any(|d| d.eq_ignore_ascii_case("AddOn"));
         let livecpk = livecpk::Livecpk.detect(top) > 0;
         let slots = || (top.below)("Asset/model/bg").iter().filter(|d| slot(d).is_some()).count();
-        let server = livecpk && (addon || slots() == 1);
+        let players = || (top.below)("Asset/model").iter().any(|d| d.eq_ignore_ascii_case("character"));
+        let server = livecpk && (addon || slots() == 1 && !players());
         let hit = top.files.iter().chain(&top.dirs).any(named) || server;
         if hit { 30 } else { 0 }
     }

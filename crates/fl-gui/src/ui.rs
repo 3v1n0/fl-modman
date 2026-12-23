@@ -131,6 +131,7 @@ pub fn kind_color(kind: &str) -> Color32 {
         "Livecpk" => Color32::from_rgb(75, 174, 237),
         "Lua" => Color32::from_rgb(95, 211, 127),
         "Stadium" => Color32::from_rgb(245, 174, 57),
+        "Kits" => Color32::from_rgb(190, 140, 240),
         "Download" => Color32::from_rgb(246, 109, 103),
         _ => Color32::from_rgb(174, 185, 196),
     }

@@ -1,4 +1,4 @@
-//! The game target: roots, the two managed documents and user paths. FL27 only (grilling Q2);
+//! The game target: roots, the three managed documents and user paths. FL27 only (grilling Q2);
 //! other games later as more `targets/*.toml` files.
 
 use std::collections::BTreeMap;
@@ -61,16 +61,15 @@ impl Target {
         ))
     }
 
-    /// The managed documents; mods edit them through `cpk_root`, `lua_module`, `map_teams`
-    /// and `kit_map`.
+    /// The managed documents: mods edit them through `mod.toml` fields.
     pub fn docs(&self) -> [&String; 3] {
         [&self.sider_ini, &self.map_teams, &self.kit_map]
     }
 
-    /// Whether `rel` is a managed document, in any case (Sider and the game find them so under
-    /// Wine and Windows).
+    /// Whether no mod may put or hide `rel`; the kit map may, as mods of older versions do.
     pub fn is_doc(&self, rel: &str) -> bool {
-        self.docs().iter().any(|d| rel.eq_ignore_ascii_case(d))
+        let strict = [&self.sider_ini, &self.map_teams];
+        strict.iter().any(|d| rel.eq_ignore_ascii_case(d))
     }
 
     pub fn is_user_path(&self, rel: &str) -> bool {

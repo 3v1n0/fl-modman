@@ -372,6 +372,11 @@ impl App {
                 self.add.stage = add::Stage::Roots(choices)
             }
             Err(Error::NeedsTeam(likely)) => {
+                self.add.kits = false;
+                self.add.stage = add::team_stage(self.cache.as_deref(), likely)
+            }
+            Err(Error::NeedsKitTeam(likely)) => {
+                self.add.kits = true;
                 self.add.stage = add::team_stage(self.cache.as_deref(), likely)
             }
             Err(Error::NeedsSlot(team)) => self.add.stage = add::slot_stage(team),

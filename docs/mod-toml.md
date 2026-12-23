@@ -46,7 +46,8 @@ Roots (`targets/fl27.toml`): `@game`, `@sider`, `@livecpk`, `@modules`, `@stadiu
   row equal to it (same slot, name and folder) stays in place.
 - A `kit_map` row replaces every other row of its team in the kit map, base rows included; its folder must be inside
   `@kits` (no `..`, no drive).
-- A put may not target `sider.ini`, `map_teams.txt`, the kit `map.txt` or a user path (logs, caches, `ReShade.ini`, …).
+- A put may not target `sider.ini`, `map_teams.txt` or a user path; a put on the kit `map.txt` is kept for mods of
+  older versions and cannot be combined with `kit_map` rows of another mod (logs, caches, `ReShade.ini`, …).
 - `hide` removes stock game files (files of the base snapshot) while the mod is on: the original is kept in
   `originals/` and comes back when the mod is switched off. It may not name a managed document, a folder, a path
   the same mod puts, or the game exe or version file (`FL_2027.exe`, `version.ini`, any case). A path the game did not have at init is a no-op ("already absent") while it is still absent; if

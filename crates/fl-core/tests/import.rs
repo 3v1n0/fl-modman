@@ -1353,3 +1353,60 @@ fn an_archive_beside_mod_files_is_not_opened() {
             .is_file()
     );
 }
+
+#[test]
+fn a_layout_whose_livecpk_touches_one_stadium_slot_still_imports_as_one_mod() {
+    let files = [
+        ("modules/t.lua", "x"),
+        ("livecpk/Turf/common/b.bin", "x"),
+        ("livecpk/Turf/Asset/model/bg/st001/a.fpk", "x"),
+    ];
+    let (kind, puts, _) = laid_out("layout-slot", &files);
+    assert_eq!(kind, "Livecpk");
+    assert_eq!(puts.len(), 2, "{puts:?}");
+}
+
+#[test]
+fn a_livecpk_with_player_models_and_one_stadium_slot_stays_a_livecpk() {
+    let files = [
+        ("Big Patch/common/b.bin", "x"),
+        ("Big Patch/Asset/model/character/face/real/1/a.bin", "x"),
+        ("Big Patch/Asset/model/bg/st001/a.fpk", "x"),
+    ];
+    let (kind, _, _) = laid_out("patch-slot", &files);
+    assert_eq!(kind, "Livecpk");
+}
+
+#[test]
+fn a_facepack_with_a_folder_it_cannot_place_is_refused_whole() {
+    let (_, mut ws) = lab("faces-partial");
+    let src = fresh("faces-partial-src").join("Pack");
+    let files = [
+        ("Arsenal/1001/#Win/a.bin", "x"),
+        ("Spurs/3001/#Win/a.bin", "x"),
+        ("Chelsea/2001/#Win/a.bin", "x"),
+        ("Chelsea/preview/a.dds", "x"),
+    ];
+    write_files(&src, &files);
+    let err = import(&mut ws, &src, Options::default())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("Chelsea/"), "{err}");
+}
+
+#[test]
+fn an_archive_of_archives_made_on_a_mac_is_opened() {
+    let (_, mut ws) = lab("nested-mac");
+    let inner = zip_bytes("nested-mac-1", &[("1001/#Win/a.bin", "x")]);
+    let dir = fresh("nested-mac-src");
+    let outer = dir.join("Pack.zip");
+    let entries = [
+        ("Pack/A.zip", inner),
+        ("__MACOSX/Pack/._A.zip", b"mac".to_vec()),
+        ("Pack/preview.gif", b"gif".to_vec()),
+    ];
+    zip_of(&outer, &entries);
+    let done = import(&mut ws, &outer, Options::default()).unwrap();
+    assert_eq!(done.kind.describe(), "Faces");
+}

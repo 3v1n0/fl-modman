@@ -1,5 +1,4 @@
-//! Kits: a team's kit folder is imported with its kit map row, the map is a managed document,
-//! and a workspace of format 2 takes the map's text when it is opened.
+//! Kits: import with the kit map row, the map as a managed document, the step from format 2.
 
 mod common;
 
@@ -36,7 +35,7 @@ fn kit(team: &str, id: &str) -> Vec<(String, &'static str)> {
 }
 
 fn source(name: &str, files: &[(String, &str)]) -> PathBuf {
-    let src = fresh(&format!("{name}-src")).join("Kits");
+    let src = fresh(&format!("{name}-src")).join(name);
     let files: Vec<(&str, &str)> = files.iter().map(|(f, b)| (f.as_str(), *b)).collect();
     write_files(&src, &files);
     src
@@ -47,24 +46,24 @@ fn rows(ws: &Workspace, id: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_team_folder_is_imported_with_its_row_and_a_plain_folder_name() {
+fn a_team_folder_is_imported_with_its_row_under_a_name_the_game_reads() {
     let (game, mut ws) = lab_with_map("kits-one");
     let src = source("kits-one", &kit("Fenerbahçe", "0197"));
     let done = import(&mut ws, &src, Options::default()).unwrap();
     assert_eq!(done.kind.describe(), "Kits");
-    assert_eq!(rows(&ws, &done.id), ["197, \"Fenerbah_e\""]);
+    assert_eq!(rows(&ws, &done.id), ["197, \"team 197\""]);
     assert_eq!(done.kit_map, rows(&ws, &done.id));
     let list = ws.enabled();
     ws.apply(&list, "kits", true, true).unwrap();
     let kits = game.join("SiderAddons/content/kits");
-    assert!(kits.join("Fenerbah_e/p1/u0197p1.ftex").is_file());
+    assert!(kits.join("team 197/p1/u0197p1.ftex").is_file());
     let map = fs::read_to_string(game.join(MAP)).unwrap();
-    assert_eq!(map, format!("{STOCK}\r\n197, \"Fenerbah_e\""));
+    assert_eq!(map, format!("{STOCK}\r\n197, \"team 197\""));
     // Switched off, the map is the stock one again, byte for byte.
     ws.state.disabled = ws.state.mods.iter().cloned().collect();
     ws.apply(&[], "off", true, true).unwrap();
     assert_eq!(fs::read_to_string(game.join(MAP)).unwrap(), STOCK);
-    assert!(!kits.join("Fenerbah_e").exists());
+    assert!(!kits.join("team 197").exists());
 }
 
 #[test]
@@ -103,7 +102,7 @@ fn kits_without_a_team_id_in_their_names_ask_for_the_team() {
     ];
     let src = source("kits-ask", &files);
     let err = import(&mut ws, &src, Options::default()).err().unwrap();
-    assert!(err.to_string().contains("pass --team <id>"), "{err}");
+    assert!(matches!(err, fl_core::Error::NeedsKitTeam(_)), "{err}");
     let team = Options {
         team: Some("4365"),
         ..Default::default()
@@ -112,23 +111,85 @@ fn kits_without_a_team_id_in_their_names_ask_for_the_team() {
     assert_eq!(rows(&ws, &done.id), ["4365, \"Mystery FC\""]);
 }
 
-#[test]
-fn the_last_kit_mod_of_a_team_replaces_the_rows_of_that_team() {
-    let (game, mut ws) = lab_with_map("kits-two");
-    fs::write(game.join(MAP), "x").unwrap();
-    drop(ws);
-    // A game whose map already names team 197.
-    let root = fresh("kits-two-b");
+/// A workspace on a game whose kit map already names team 197.
+fn lab_with_a_row(name: &str) -> (PathBuf, Workspace) {
+    let root = fresh(name);
     let game = root.join("game");
     copy_dir(&fixtures().join("fl27-game"), &game);
     write_files(&game, &[(MAP, "197, \"Old\\Fener\"\r\n# end\r\n")]);
-    ws = Workspace::init(&root.join("fl-modman"), &game, None).unwrap();
-    let src = source("kits-two", &kit("Fener", "0197"));
+    let ws = Workspace::init(&root.join("fl-modman"), &game, None).unwrap();
+    (game, ws)
+}
+
+#[test]
+fn a_kit_mod_replaces_the_base_row_of_its_team() {
+    let (game, mut ws) = lab_with_a_row("kits-base-row");
+    let src = source("kits-base-row", &kit("Fener", "0197"));
     import(&mut ws, &src, Options::default()).unwrap();
     let list = ws.enabled();
     ws.apply(&list, "kits", true, true).unwrap();
     let map = fs::read_to_string(game.join(MAP)).unwrap();
     assert_eq!(map, "197, \"Fener\"\r\n# end\r\n");
+}
+
+#[test]
+fn the_last_of_two_kit_mods_of_a_team_wins_and_the_clash_is_reported() {
+    let (game, mut ws) = lab_with_a_row("kits-two");
+    let first = source("kits-two-a", &kit("Fener", "0197"));
+    import(&mut ws, &first, Options::default()).unwrap();
+    let second = source("kits-two-b", &kit("Fener 2027", "0197"));
+    let done = import(&mut ws, &second, Options::default()).unwrap();
+    let clash: Vec<&String> = done.conflicts.iter().flat_map(|c| &c.items).collect();
+    assert!(clash.iter().any(|i| *i == "kit_map team 197"), "{clash:?}");
+    let list = ws.enabled();
+    ws.apply(&list, "kits", true, true).unwrap();
+    let map = fs::read_to_string(game.join(MAP)).unwrap();
+    assert_eq!(map, "197, \"Fener 2027\"\r\n# end\r\n");
+}
+
+#[test]
+fn two_teams_with_names_the_game_cannot_read_get_a_folder_each() {
+    let (_, mut ws) = lab_with_map("kits-names");
+    let mut files = kit("Зенит", "0301");
+    files.extend(kit("Рубин", "0302"));
+    let src = source("kits-names", &files);
+    let done = import(&mut ws, &src, Options::default()).unwrap();
+    assert_eq!(
+        rows(&ws, &done.id),
+        ["301, \"team 301\"", "302, \"team 302\""]
+    );
+}
+
+/// A mod as older versions imported a kit server pack: it puts its own kit map.
+fn legacy_pack(name: &str) -> PathBuf {
+    let src = fresh(&format!("{name}-src")).join("Pack");
+    let files = [
+        ("modules/k.lua", "return {}"),
+        ("content/kits/map.txt", "101, \"EPL\\Arsenal\"\r\n"),
+        ("content/kits/EPL/Arsenal/order.ini", "x"),
+        ("content/kits/EPL/Arsenal/p1/u0101p1.ftex", "x"),
+    ];
+    write_files(&src, &files);
+    src
+}
+
+#[test]
+fn a_pack_with_a_module_and_its_own_kit_map_still_imports_and_applies_whole() {
+    let (game, mut ws) = lab_with_map("kits-legacy");
+    let done = import(&mut ws, &legacy_pack("kits-legacy"), Options::default()).unwrap();
+    assert_eq!(done.files.len(), 4, "{:?}", done.files);
+    let list = ws.enabled();
+    ws.apply(&list, "pack", true, true).unwrap();
+    let map = fs::read_to_string(game.join(MAP)).unwrap();
+    assert_eq!(map, "101, \"EPL\\Arsenal\"\r\n");
+    // A kit mod with a row cannot share the map with it; switched off, the stock map is back.
+    let src = source("kits-legacy-b", &kit("Fener", "0197"));
+    let err = import(&mut ws, &src, Options::default()).err().unwrap();
+    let err = err.to_string();
+    assert!(err.contains("installs its own kit map"), "{err}");
+    ws.state.disabled = ws.state.mods.iter().cloned().collect();
+    ws.apply(&[], "off", true, true).unwrap();
+    assert_eq!(fs::read_to_string(game.join(MAP)).unwrap(), STOCK);
 }
 
 /// Turns the workspace at `dir` into what format 2 wrote: no text of the kit map.
@@ -150,6 +211,7 @@ fn as_format_2(dir: &Path) {
             let mut base: serde_json::Value =
                 serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
             assert!(base["docs"].as_object_mut().unwrap().remove(MAP).is_some());
+            base["files"][MAP].as_object_mut().unwrap().remove("b3");
             fs::write(&p, serde_json::to_vec_pretty(&base).unwrap()).unwrap();
         }
     }
@@ -173,6 +235,29 @@ fn a_format_2_workspace_takes_the_kit_maps_text_when_opened() {
     ws.apply(&list, "kits", true, true).unwrap();
     let map = fs::read_to_string(game.join(MAP)).unwrap();
     assert_eq!(map, format!("{STOCK}\r\n197, \"Fener\""));
+}
+
+#[test]
+fn a_migrated_workspace_plans_nothing_and_leaves_a_later_edit_of_the_map_alone() {
+    let (game, ws) = lab_with_map("kits-quiet");
+    let dir = ws.dir.clone();
+    drop(ws);
+    as_format_2(&dir);
+    let mut ws = Workspace::open(&dir).unwrap();
+    let fresh_base = ws.base().unwrap();
+    assert!(
+        !fresh_base.files[MAP].b3.is_empty(),
+        "a document's hash is known"
+    );
+    ws.apply(&[], "nothing", true, true).unwrap();
+    assert_eq!(fs::read_to_string(game.join(MAP)).unwrap(), STOCK);
+    fs::write(game.join(MAP), "5, \"Mine\"\r\n").unwrap();
+    let mut ws = Workspace::open(&dir).unwrap();
+    ws.apply(&[], "again", true, true).unwrap();
+    assert_eq!(
+        fs::read_to_string(game.join(MAP)).unwrap(),
+        "5, \"Mine\"\r\n"
+    );
 }
 
 #[test]

@@ -239,7 +239,10 @@ fn sider_layout(
             "livecpk" if real_dir(&e) => {
                 for c in sorted(&e)? {
                     let taken = LAYOUT.contains(&file_name(&c).to_ascii_lowercase().as_str());
-                    match (part(&c, "Livecpk"), is_doc(&c)?) {
+                    // Inside `livecpk/` a folder with one stadium slot is a livecpk of the layout.
+                    let own = part(&c, "Stadium").filter(|_| !names_stadium(&c));
+                    let as_livecpk = part(&c, "Livecpk").or(own.map(|_| kinds::LIVECPK));
+                    match (as_livecpk, is_doc(&c)?) {
                         (Some(k), _) if !taken && real_dir(&c) => parts.push((c, Some(k))),
                         (None, true) => {}
                         _ => return Ok(None),
@@ -255,6 +258,15 @@ fn sider_layout(
     parts.extend(module);
     parts.extend(content);
     Ok((others && parts.len() > 1).then_some(parts))
+}
+
+/// Whether `dir` holds an entry a Stadium Server stadium has: `stadium*` or `AddOn`.
+fn names_stadium(dir: &Path) -> bool {
+    let named = |p: PathBuf| {
+        let name = lower(&file_name(&p));
+        name.starts_with("stadium") || name == "addon"
+    };
+    sorted(dir).is_ok_and(|entries| entries.into_iter().any(named))
 }
 
 fn lower(s: &str) -> String {
@@ -470,9 +482,14 @@ fn find_root(top: &Path, base: &Snapshot, t: &Target, kind: Option<Kind>) -> Res
         found = real;
     }
     // Faces or kits in several folders are one mod: each folder has its own player or team.
-    let set = |kind: &str| found.iter().all(|(_, k)| k.describe() == kind);
-    if kind.is_none() && found.len() > 1 && (set("Faces") || set("Kits")) {
+    let set = |name: &str| found.iter().all(|(_, k)| k.describe() == name);
+    let wanted = kind.is_none_or(|k| set(k.describe()));
+    if wanted && found.len() > 1 && (set("Faces") || set("Kits")) {
         found.sort_by(|a, b| a.0.cmp(&b.0));
+        let left = beside_roots(top, &found)?;
+        if !left.is_empty() {
+            return Err(Error::PartialRoot(found[0].0.clone(), cap(left)));
+        }
         let dirs = found.iter().map(|(r, k)| (top.join(r), Some(*k))).collect();
         let fallback = None;
         return Ok(Roots { dirs, fallback });
@@ -580,6 +597,23 @@ fn entries(top: &Path, dir: &Path) -> Result<Vec<String>> {
     Ok(cap(out))
 }
 
+/// What importing every root of `found` would leave out, sorted.
+fn beside_roots(top: &Path, found: &[(String, Kind)]) -> Result<Vec<String>> {
+    let mut out = BTreeSet::new();
+    for (root, _) in found {
+        out.extend(left_out(top, root)?);
+    }
+    let holds_root = |e: &String| {
+        let dir = e.trim_end_matches('/');
+        let inside = |r: &str| {
+            r.strip_prefix(dir)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        found.iter().any(|(r, _)| inside(r))
+    };
+    Ok(out.into_iter().filter(|e| !holds_root(e)).collect())
+}
+
 /// The first 8 of `out`, then how many more there are.
 fn cap(mut out: Vec<String>) -> Vec<String> {
     if out.len() > 8 {
@@ -634,8 +668,11 @@ fn merge(parts: Vec<Result<Manifest>>) -> Result<Manifest> {
                 all.put.push(put);
             }
         }
-        all.cpk_root.extend(m.cpk_root);
-        all.cpk_root.dedup();
+        for root in m.cpk_root {
+            if !all.cpk_root.contains(&root) {
+                all.cpk_root.push(root);
+            }
+        }
         all.lua_module.extend(m.lua_module);
         all.map_teams.extend(m.map_teams);
         all.kit_map.extend(m.kit_map);
@@ -1042,7 +1079,7 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let root: Vec<String> = dirs.iter().map(|d| rel(&top, d)).collect();
     let (files, root) = (pkgs[&id].puts.keys().cloned().collect(), root.join(" + "));
     let map_teams = pkgs[&id].manifest.map_teams.clone();
-    let kit_map = clean_names(&pkgs[&id].manifest.kit_map);
+    let kit_map = pkgs[&id].manifest.kit_map.clone();
     let (hidden, absent) = pkgs[&id]
         .hides
         .iter()
@@ -1056,6 +1093,7 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     let clean = |names: Vec<String>| names.iter().map(|n| printable(n)).collect();
     let (files, hidden, absent, map_teams) =
         (clean(files), clean(hidden), clean(absent), clean(map_teams));
+    let kit_map = clean(kit_map);
     Ok(Imported {
         tied,
         guessed,
@@ -1070,10 +1108,6 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         conflicts,
         release: known,
     })
-}
-
-fn clean_names(names: &[String]) -> Vec<String> {
-    names.iter().map(|n| printable(n)).collect()
 }
 
 /// The top folders and files of a staged package (without its `mod.toml`), for an error.

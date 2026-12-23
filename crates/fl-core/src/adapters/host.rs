@@ -41,9 +41,7 @@ impl Host for Native {
         })
     }
 
-    /// Extracts into a fresh `to`, then rejects the result (and deletes it) if it holds a
-    /// symlink or an entry that resolves outside `to`, before anything else reads it. An
-    /// archive of archives is opened one level down (docs/engine.md, "Archives in archives").
+    /// Extracts into a fresh `to` and rejects links and outside paths (docs/engine.md, "Import").
     fn extract(&self, src: &Path, to: &Path) -> Result<()> {
         super::fs::remove_path(to)?;
         fs::create_dir_all(to).map_err(io(to))?;
@@ -241,14 +239,16 @@ fn tree_size(root: &Path) -> Result<(u64, u64)> {
     Ok((bytes, files))
 }
 
-/// Opens the archives of a tree that holds only archives, notes and pictures, each into a
-/// folder of its name; what is already unpacked counts against `limits`.
+/// Opens the archives of a tree holding only archives (docs/engine.md, "Archives in archives").
 fn unpack_inner(root: &Path, limits: Limits) -> Result<()> {
     let (mut inner, mut other) = (Vec::new(), false);
     let mut sort = |rel: &str, p: &Path, _: &fs::Metadata| {
+        let mac = rel.starts_with("__MACOSX/")
+            || rel.rsplit('/').next().is_some_and(|n| n.starts_with("._"));
         match ext(rel).as_str() {
+            _ if mac => {}
             "zip" | "7z" | "rar" => inner.push(p.to_path_buf()),
-            e if crate::kinds::JUNK.contains(&e) => {}
+            e if crate::kinds::JUNK.contains(&e) || ["gif", "webp", "docx"].contains(&e) => {}
             _ => other = true,
         }
         Ok(())

@@ -48,8 +48,7 @@ pub trait ModKind: Sync {
     /// How much a candidate root looks like this kind: 0 = not at all. The highest wins; a tie
     /// goes to the earlier kind in the registry.
     fn detect(&self, top: &Listing) -> u8;
-    /// The payload layout, the puts and the document entries (`cpk_root`, `lua_module`,
-    /// `map_teams`) that build reads.
+    /// The payload layout, the puts and the document entries (`cpk_root`, `kit_map`, …).
     fn contribute(&self, root: &Root) -> Contribution;
     /// The label the CLI and GUI show; `--type` takes it in any case.
     fn describe(&self) -> &'static str;
@@ -77,6 +76,7 @@ registry!(
 mod content;
 /// The `content/` part of a Sider layout; not in [`KINDS`], so `--type` does not take it.
 pub static CONTENT: Kind = &content::Content;
+pub static LIVECPK: Kind = &livecpk::Livecpk;
 
 /// The kind a candidate root looks most like, if any.
 pub fn detect(top: &Listing) -> Option<Kind> {

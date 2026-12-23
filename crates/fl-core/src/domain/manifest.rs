@@ -91,7 +91,7 @@ impl Package {
             .find(|p| target.is_doc(p) || target.is_user_path(p))
         {
             return Err(format!(
-                "put on {p}: managed document or user file (use cpk_root / lua_module / map_teams / kit_map)"
+                "put on {p}: managed document or user file (use cpk_root / lua_module / map_teams)"
             ));
         }
         let mut hides = BTreeSet::new();
@@ -147,10 +147,10 @@ impl Package {
                 return Err(format!("kit_map row {row:?} must be teamId, \"folder\""));
             };
             let key = map_teams::normalize_key(id);
-            let out = path
+            let escapes = path
                 .split(['\\', '/'])
                 .any(|p| p == ".." || p.contains(':'));
-            if out || path.starts_with(['\\', '/']) {
+            if escapes || path.starts_with(['\\', '/']) {
                 return Err(format!(
                     "kit_map row {row:?}: the folder must be inside the kit folder"
                 ));

@@ -52,6 +52,8 @@ pub struct Add {
     src: Option<PathBuf>,
     /// The roots picked (empty: detect).
     roots: Vec<String>,
+    /// The team question is about kits, not a stadium.
+    pub kits: bool,
 }
 
 impl Default for Add {
@@ -68,6 +70,7 @@ impl Default for Add {
             browser: Browser::new(&start, true),
             src: None,
             roots: Vec::new(),
+            kits: false,
         }
     }
 }
@@ -81,6 +84,13 @@ pub fn team_stage(cache: Option<&Cache>, likely: Vec<Team>) -> Stage {
     Stage::Teams {
         suggested: likely,
         others: teams,
+    }
+}
+
+fn team_question(kits: bool) -> &'static str {
+    match kits {
+        true => "These are kits: which team wears them?",
+        false => "This is a stadium: which team plays there?",
     }
 }
 
@@ -146,6 +156,7 @@ fn start(app: &mut App, team: Option<String>) {
 fn short_error(e: Error, src: &Path) -> Error {
     match e {
         Error::AmbiguousRoot { .. } | Error::NeedsTeam(_) | Error::NeedsSlot(_) => e,
+        Error::NeedsKitTeam(_) => e,
         Error::Drift(_) => e,
         e => {
             let name = src.file_name().unwrap_or(src.as_os_str()).to_string_lossy();
@@ -256,7 +267,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
         }
         Stage::Teams { suggested, others } => {
-            ui.heading("This is a stadium: which team plays there?");
+            ui.heading(team_question(app.add.kits));
             let row = |t: &Team, detail| {
                 let label = format!("{} ({}) - {}", t.name, t.id, t.home());
                 (label, detail, Pick::Team(t.id.clone()))
@@ -266,7 +277,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             rows.extend(
                 suggested
                     .iter()
-                    .map(|t| row(t, "matches the stadium's name")),
+                    .map(|t| row(t, "matches the folder's name")),
             );
             let leagues = "every team of the game";
             rows.push(("Pick by league".into(), leagues, Pick::Leagues));
@@ -320,7 +331,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             };
         }
         Stage::Team(mut picker) => {
-            ui.heading("This is a stadium: which team plays there?");
+            ui.heading(team_question(app.add.kits));
             ui::body(ui, |ui| {
                 ui::card(ui, "Team id (as in map_teams.txt)", |ui| {
                     picker.ui(ui, &mut app.nav);
@@ -401,6 +412,8 @@ mod tests {
             short_error(Error::NeedsTeam(Vec::new()), src),
             Error::NeedsTeam(_)
         ));
+        let kits = short_error(Error::NeedsKitTeam(Vec::new()), src);
+        assert!(matches!(kits, Error::NeedsKitTeam(_)));
         // The slot question opens its own screen too.
         let slot = short_error(Error::NeedsSlot("4365".into()), src);
         assert!(matches!(slot, Error::NeedsSlot(_)));

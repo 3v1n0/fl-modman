@@ -167,8 +167,7 @@ fn restore(dir: &Path, backup: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 2 → 3: the kit map becomes a managed document, so each base snapshot that lists it takes
-/// its text from the game, if the game still has the file as that snapshot saw it.
+/// 2 → 3: keeps the kit map's text in each base snapshot that saw the file as it is now.
 fn kit_map_text(dir: &Path) -> Result<()> {
     let state: toml::Table = read_toml(&dir.join("state.toml"))?;
     let game = state.get("game").and_then(|g| g.as_str());
@@ -190,6 +189,10 @@ fn kit_map_text(dir: &Path) -> Result<()> {
         if seen && !snap.docs.contains_key(&map) {
             let text = crate::codec::DocText::decode(&bytes);
             snap.docs.insert(map.clone(), text);
+            // A document's hash is always known, as when a snapshot is taken.
+            if let Some(f) = snap.files.get_mut(&map) {
+                f.b3 = b3.clone();
+            }
             let json = serde_json::to_string_pretty(&snap).expect("snapshot serializes");
             write_atomic(&path, json.as_bytes())?;
         }

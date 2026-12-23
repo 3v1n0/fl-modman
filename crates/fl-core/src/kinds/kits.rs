@@ -13,11 +13,16 @@ impl ModKind for Kits {
     }
 
     fn contribute(&self, root: &Root) -> Contribution {
-        let dir = format!("kits/{}", folder_name(root.name));
+        let id = team(root);
+        // A name the kit server cannot read whole would be shared by other teams.
+        let name = match (&id, folder_name(root.name)) {
+            (Ok(id), n) if n != root.name => format!("team {id}"),
+            (_, n) => n,
+        };
+        let dir = format!("kits/{name}");
         let to = format!("@{dir}/");
         folder(root, &dir, &to, |m| {
-            let id = team(root)?;
-            m.kit_map = vec![format!("{id}, \"{}\"", folder_name(root.name))];
+            m.kit_map = vec![format!("{}, \"{name}\"", id?)];
             Ok(())
         })
     }
@@ -54,6 +59,5 @@ fn team(root: &Root) -> Result<String> {
         }
     }
     let id = count.into_iter().rev().max_by_key(|c| c.1).map(|c| c.0);
-    let name = root.name;
-    id.ok_or_else(|| input(format!("cannot tell the team of the kits in {name:?}: pass --team <id>")))
+    id.ok_or_else(|| Error::NeedsKitTeam(crate::codec::map_teams::likely(None, root.name)))
 }
