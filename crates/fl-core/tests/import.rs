@@ -227,18 +227,21 @@ fn stadium_slot_comes_from_the_mods_bg_folders_first() {
     let (_, mut ws) = lab("imp-stadium-bg");
     let src = fresh("imp-stadium-bg-src");
     let tama = src.join("tama");
-    write_files(
-        &tama,
-        &[
-            ("Lawson Tama/stadium.fpk", "s"),
-            ("Lawson Tama/Asset/model/bg/st009/a/a.fmdl", "a"),
-            ("Lawson Tama/Asset/model/bg/st009/b/b.ftex", "b"),
-            ("Lawson Tama/Asset/model/bg/ST009/c.fmdl", "c"),
-            ("Lawson Tama/Asset/model/bg/st001/d.fmdl", "d"),
-            ("Lawson Tama/Asset/model/bg/st002/e.fmdl", "e"),
-            ("Lawson Tama/common/st003/not-bg.dds", "f"),
-        ],
-    );
+    let make = || {
+        write_files(
+            &tama,
+            &[
+                ("Lawson Tama/stadium.fpk", "s"),
+                ("Lawson Tama/Asset/model/bg/st009/a/a.fmdl", "a"),
+                ("Lawson Tama/Asset/model/bg/st009/b/b.ftex", "b"),
+                ("Lawson Tama/Asset/model/bg/ST009/c.fmdl", "c"),
+                ("Lawson Tama/Asset/model/bg/st001/d.fmdl", "d"),
+                ("Lawson Tama/Asset/model/bg/st002/e.fmdl", "e"),
+                ("Lawson Tama/common/st003/not-bg.dds", "f"),
+            ],
+        )
+    };
+    make();
     // Team 103's base row says slot 004; the mod is built on 009.
     import_dir(&mut ws, &tama, Some("103"));
     let rows = &ws.packages().unwrap()["tama"].manifest.map_teams;
@@ -246,11 +249,13 @@ fn stadium_slot_comes_from_the_mods_bg_folders_first() {
     // A team without a base row needs no slot either, and --team id,slot still wins.
     ws.state.disabled.insert("tama".into());
     ws.remove("tama").unwrap();
+    make();
     import_dir(&mut ws, &tama, Some("999"));
     let rows = &ws.packages().unwrap()["tama"].manifest.map_teams;
     assert_eq!(rows, &["999, 009, Lawson Tama, Lawson Tama"]);
     ws.state.disabled.insert("tama".into());
     ws.remove("tama").unwrap();
+    make();
     import_dir(&mut ws, &tama, Some("103,001"));
     let rows = &ws.packages().unwrap()["tama"].manifest.map_teams;
     assert_eq!(rows, &["103, 001, Lawson Tama, Lawson Tama"]);
@@ -1410,6 +1415,74 @@ fn an_archive_of_archives_made_on_a_mac_is_opened() {
     zip_of(&outer, &entries);
     let done = import(&mut ws, &outer, Options::default()).unwrap();
     assert_eq!(done.kind.describe(), "Faces");
+}
+
+#[test]
+fn importing_a_folder_moves_its_payload_out_of_the_source() {
+    let (_, mut ws) = lab("imp-move");
+    let src = fresh("imp-move-src").join("Solo");
+    write_files(&src, &[("01_SMKDB_FA1.CPK", "new cpk")]);
+    #[cfg(unix)]
+    let ino = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(src.join("01_SMKDB_FA1.CPK")).unwrap().ino()
+    };
+    let done = import(&mut ws, &src, Options::default()).unwrap();
+    let placed = ws
+        .dir
+        .join("mods")
+        .join(&done.id)
+        .join("download")
+        .join("01_smkdb_fa1.cpk");
+    assert!(placed.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            fs::metadata(&placed).unwrap().ino(),
+            ino,
+            "the payload file was moved, not copied"
+        );
+    }
+    assert!(!src.exists(), "the emptied source folder is removed");
+
+    // A folder beside docs keeps its docs, while the payload is moved.
+    let with_docs = fresh("imp-move-docs-src").join("Mod");
+    write_files(
+        &with_docs,
+        &[("Mod/common/a.dds", "a"), ("Mod/readme.txt", "read me")],
+    );
+    import(&mut ws, &with_docs, Options::default()).unwrap();
+    let mod_dir = ws.dir.join("mods/mod/Mod");
+    assert!(mod_dir.join("common/a.dds").is_file());
+    assert!(!with_docs.join("Mod/common/a.dds").exists());
+    assert_eq!(
+        fs::read_to_string(with_docs.join("Mod/readme.txt")).unwrap(),
+        "read me",
+        "docs stay in the source folder"
+    );
+}
+
+#[test]
+fn a_failed_folder_import_puts_the_moved_payload_back() {
+    let (_, mut ws) = lab("imp-move-fail");
+    let src = fresh("imp-move-fail-src");
+    let dir = src.join("Closs");
+    write_files(&dir, &[("Closs/ags/sound/t.acb", "a")]);
+    let manifest = src.join("bad.toml");
+    fs::write(
+        &manifest,
+        "[[put]]\nfrom = \"nope/\"\nto = \"@livecpk/Closs/\"\n",
+    )
+    .unwrap();
+    let err = import(&mut ws, &dir, with(&manifest)).err().unwrap();
+    assert!(err.to_string().contains("matches no file"), "{err}");
+    assert_eq!(
+        fs::read(dir.join("Closs/ags/sound/t.acb")).unwrap(),
+        b"a",
+        "the source folder is intact after a failed import"
+    );
+    assert!(!ws.dir.join("mods/closs").exists());
 }
 
 #[test]

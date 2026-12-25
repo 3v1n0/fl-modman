@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use super::Workspace;
 use super::index::write_index;
 use crate::HOST;
-use crate::adapters::fs::{remove_path, sha256_file, walk_files};
+use crate::adapters::fs::{move_file, remove_path, sha256_file, walk_files};
 use crate::base::Snapshot;
 use crate::build::{Conflict, build};
 use crate::catalog::{Catalog, Loader, Release};
@@ -844,6 +844,7 @@ fn stage(
     out: &Path,
     opt: &Options,
     roots: Parts,
+    moved: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<(Vec<PathBuf>, Kind)> {
     let (top, stem) = (src.top, src.stem);
     let placed: Vec<Option<Kind>> = roots.iter().map(|d| d.1).collect();
@@ -942,11 +943,36 @@ fn stage(
     for (from, to) in &copies {
         let to = out.join(to);
         fs::create_dir_all(to.parent().expect("file")).map_err(io(out))?;
-        fs::copy(from, &to).map_err(io(from))?;
+        move_file(from, &to)?;
+        moved.push((from.clone(), to));
     }
     fs::write(out.join(FILE_NAME), toml).map_err(io(out))?;
     write_index(out)?;
     Ok((dirs, kind))
+}
+
+/// Puts every file a failed import moved back where it came from, then drops the staged package.
+fn restore_moves(moved: &mut Vec<(PathBuf, PathBuf)>, out: &Path) {
+    for (src, staged) in moved.drain(..).rev() {
+        if let Some(parent) = src.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = move_file(&staged, &src);
+    }
+    let _ = fs::remove_dir_all(out);
+}
+
+/// Removes the folders an imported folder left empty, up to and including `top`.
+fn clean_source_dirs(top: &Path, moved: &[(PathBuf, PathBuf)]) {
+    for (src, _) in moved {
+        let mut dir = src.parent();
+        while let Some(d) = dir.filter(|d| d.starts_with(top)) {
+            if fs::remove_dir(d).is_err() || d == top {
+                break;
+            }
+            dir = d.parent();
+        }
+    }
 }
 
 /// Imports an archive or folder as `mods/<id>/` (id from its name) and enables it at the
@@ -986,7 +1012,8 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
     // Leftovers of an earlier archive would become part of this mod.
     remove_path(&staging)?;
     let (top, out) = (staging.join("archive"), staging.join("mod").join(&id));
-    let top = if src.is_dir() {
+    let is_folder = src.is_dir();
+    let top = if is_folder {
         src.to_path_buf()
     } else {
         HOST.extract(src, &top).map(|()| top)?
@@ -1028,45 +1055,63 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
             Roots { dirs, fallback }
         }
     };
-    let package = |roots: Parts| {
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let package = |roots: Parts, moved: &mut Vec<(PathBuf, PathBuf)>| {
         let _ = fs::remove_dir_all(&out);
-        let (dirs, kind) = stage(ws, base, &source, &out, &opt, roots)?;
-        let pkg = Package::load(&out, &ws.t).map_err(|e| {
-            match opt.manifest.is_some() || known.is_some() {
-                // A given manifest's `from` paths follow the staged layout: name it.
-                true => input(format!("{e}; the package holds: {}", top_entries(&out))),
-                false => e,
-            }
-        })?;
-        Ok((dirs, kind, pkg))
-    };
-    let (dirs, kind, pkg) = match (package(roots.dirs), roots.fallback) {
-        (Err(_), Some(Ok(dir))) => package(vec![(dir, None)]),
-        (Err(_), Some(Err(refusal))) => Err(refusal),
-        (built, _) => built,
-    }?;
-    let mut pkgs = ws.packages()?;
-    pkgs.insert(id.clone(), pkg);
-    if ws.t.case_insensitive {
-        fold_case(&mut pkgs, &base.files);
-    }
-    if opt.update.is_none() && known.is_none() {
-        ws.refuse_look_alike(&id, &pkgs, &catalog)?;
-    }
-    let on = ws.enabled().into_iter();
-    let list: Vec<String> = match opt.update {
-        Some(old) if !ws.state.disabled.contains(old) => {
-            on.map(|m| if m == old { id.clone() } else { m }).collect()
+        moved.clear();
+        let built = (|| {
+            let (dirs, kind) = stage(ws, base, &source, &out, &opt, roots, moved)?;
+            let pkg = Package::load(&out, &ws.t).map_err(|e| {
+                match opt.manifest.is_some() || known.is_some() {
+                    // A given manifest's `from` paths follow the staged layout: name it.
+                    true => input(format!("{e}; the package holds: {}", top_entries(&out))),
+                    false => e,
+                }
+            })?;
+            Ok((dirs, kind, pkg))
+        })();
+        if built.is_err() {
+            restore_moves(moved, &out);
         }
-        _ => on.chain([id.clone()]).collect(),
+        built
     };
-    let desired = build(&ws.t, base, &pkgs, &list)?;
-    ws.refuse_unkept_hides(base, &pkgs, &desired.mods)?;
-    let conflicts = desired.conflicts.into_iter();
-    let conflicts = conflicts
-        .filter(|c| c.winner == id || c.loser == id)
-        .collect();
-    fs::rename(&out, &dest).map_err(io(&dest))?;
+    let result = (|| -> Result<(Vec<PathBuf>, Kind, Packages, Vec<Conflict>)> {
+        let (dirs, kind, pkg) = match (package(roots.dirs, &mut moved), roots.fallback) {
+            (Err(_), Some(Ok(dir))) => package(vec![(dir, None)], &mut moved),
+            (Err(_), Some(Err(refusal))) => Err(refusal),
+            (built, _) => built,
+        }?;
+        let mut pkgs = ws.packages()?;
+        pkgs.insert(id.clone(), pkg);
+        if ws.t.case_insensitive {
+            fold_case(&mut pkgs, &base.files);
+        }
+        if opt.update.is_none() && known.is_none() {
+            ws.refuse_look_alike(&id, &pkgs, &catalog)?;
+        }
+        let on = ws.enabled().into_iter();
+        let list: Vec<String> = match opt.update {
+            Some(old) if !ws.state.disabled.contains(old) => {
+                on.map(|m| if m == old { id.clone() } else { m }).collect()
+            }
+            _ => on.chain([id.clone()]).collect(),
+        };
+        let desired = build(&ws.t, base, &pkgs, &list)?;
+        ws.refuse_unkept_hides(base, &pkgs, &desired.mods)?;
+        let conflicts = desired.conflicts.into_iter();
+        let conflicts = conflicts
+            .filter(|c| c.winner == id || c.loser == id)
+            .collect();
+        fs::rename(&out, &dest).map_err(io(&dest))?;
+        Ok((dirs, kind, pkgs, conflicts))
+    })();
+    let (dirs, kind, pkgs, conflicts) = match result {
+        Ok(done) => done,
+        Err(e) => {
+            restore_moves(&mut moved, &out);
+            return Err(e);
+        }
+    };
     let _ = fs::remove_dir_all(&staging);
     match opt.update {
         Some(old) => {
@@ -1079,6 +1124,9 @@ pub fn import(ws: &mut Workspace, src: &Path, opt: Options) -> Result<Imported> 
         None => ws.state.mods.push(id.clone()),
     }
     ws.save()?;
+    if is_folder {
+        clean_source_dirs(&top, &moved);
+    }
     let root: Vec<String> = dirs.iter().map(|d| rel(&top, d)).collect();
     let (files, root) = (pkgs[&id].puts.keys().cloned().collect(), root.join(" + "));
     let map_teams = pkgs[&id].manifest.map_teams.clone();
