@@ -1,6 +1,6 @@
-//! Filesystem edge: TOML/JSON files, atomic writes, hardlink-or-copy placement, the sorted
-//! no-symlink walk and file hashing. `std::fs` already is the cross-platform layer, so this is
-//! plain functions, not a port.
+//! Filesystem edge: TOML/JSON files, atomic writes, hardlink-or-copy placement, symlinks on
+//! Unix, moves, the sorted no-symlink walk and file hashing. `std::fs` already is the
+//! cross-platform layer, so this is plain functions, not a port.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -76,6 +76,36 @@ pub fn place(src: &Path, dst: &Path, link: bool) -> Result<()> {
         fs::copy(src, &t).map_err(io(src))?;
     }
     commit(&t, dst)
+}
+
+/// Symlinks `src` to `dst` atomically on Unix, replacing an existing file or link.
+#[cfg(unix)]
+pub fn symlink_file(src: &Path, dst: &Path) -> Result<()> {
+    let t = tmp(dst)?;
+    let _ = fs::remove_file(&t);
+    std::os::unix::fs::symlink(src, &t).map_err(io(dst))?;
+    commit(&t, dst)
+}
+
+/// Creates the directory symlink `dst` → `src` on Unix; `dst` must not exist.
+#[cfg(unix)]
+pub fn symlink_dir(src: &Path, dst: &Path) -> Result<()> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(io(parent))?;
+    }
+    std::os::unix::fs::symlink(src, dst).map_err(io(dst))
+}
+
+/// Moves `src` to `dst` with a rename, falling back to copy and delete across filesystems. The
+/// parent folder of `dst` must exist.
+pub fn move_file(src: &Path, dst: &Path) -> Result<()> {
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            fs::copy(src, dst).map_err(io(src))?;
+            fs::remove_file(src).map_err(io(src))
+        }
+    }
 }
 
 /// Deletes `p` without following symlinks: a symlink itself (never its target), else the file
@@ -203,13 +233,19 @@ pub fn mtime_ns(m: &fs::Metadata) -> u64 {
     since.map_or(0, |d| d.map_or(0, |d| d.as_nanos() as u64))
 }
 
-/// (size, mtime in ns) of the regular file `p`, without following symlinks; `None` when `p` is
-/// missing or not a regular file. Unlike [`walk_files`], which takes the directory listing, this
-/// stats the file itself: on Windows that handles long paths and never returns a stale directory
-/// entry of a hardlinked file. A plan that sees a different stat than init only hashes the file.
+/// (size, mtime in ns) of the regular file `p`; `None` when `p` is missing or not a regular
+/// file. On Unix a final symlink is followed because apply places links to mod payloads; on
+/// Windows it is not followed. Unlike [`walk_files`], which takes the directory listing, this
+/// stats the file itself: on Windows that handles long paths and never returns a stale
+/// directory entry of a hardlinked file. A plan that sees a different stat than init only
+/// hashes the file.
 pub fn file_stat(p: &Path) -> io::Result<Option<(u64, u64)>> {
     use io::ErrorKind::{NotADirectory, NotFound};
-    match p.symlink_metadata() {
+    #[cfg(unix)]
+    let meta = fs::metadata(p);
+    #[cfg(not(unix))]
+    let meta = p.symlink_metadata();
+    match meta {
         Ok(m) if m.is_file() => Ok(Some((m.len(), mtime_ns(&m)))),
         Ok(_) => Ok(None),
         Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
