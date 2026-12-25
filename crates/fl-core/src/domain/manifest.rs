@@ -69,6 +69,8 @@ pub struct Package {
     pub id: String,
     pub dir: PathBuf,
     pub manifest: Manifest,
+    /// Package-relative payload files from the index, used to link whole folders.
+    pub payload: TreeManifest,
     /// Tree path → file. Later puts overlay earlier ones.
     pub puts: BTreeMap<String, PutFile>,
     /// Tree paths the mod hides (build checks they are base files).
@@ -176,6 +178,7 @@ impl Package {
             id,
             dir,
             manifest,
+            payload: files.clone(),
             puts,
             hides,
         })
