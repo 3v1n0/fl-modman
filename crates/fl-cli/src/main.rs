@@ -46,7 +46,7 @@ enum Cmd {
         #[arg(long)]
         prefix: Option<PathBuf>,
     },
-    /// Import a mod archive (zip, 7z, rar) or folder, enabled at the bottom (it wins); a file fl-modman knows needs no options.
+    /// Import a mod archive (zip, 7z, rar) or folder, enabled at the bottom (it wins); a folder's payload is moved into the workspace. A file fl-modman knows needs no options.
     Import {
         src: PathBuf,
         #[arg(long = "type")]
@@ -530,7 +530,7 @@ fn usage_text(u: &Usage) -> String {
     for n in &u.notes {
         s += &format!("note: {n}\n");
     }
-    if !u.same_fs {
+    if u.copies_across_filesystems() {
         s += "warning: the workspace and the game are on different filesystems, so apply copies \
               files instead of hardlinking them: every applied byte is stored twice\n";
     }

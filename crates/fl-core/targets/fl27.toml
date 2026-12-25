@@ -26,7 +26,8 @@ drift_ignore = [
   "SiderAddons/modules/*/*.ini",
 ]
 
-# Heavy assets the game never writes: hardlinked (same filesystem), everything else copied.
+# Windows: heavy assets the game never writes are hardlinked (same filesystem), everything else copied.
+# Unix: apply symlinks every put except .lua and runtime-rewritten drift_ignore paths.
 hardlink_ext = ["cpk", "acb", "awb", "ftex", "dll"]
 
 # Top-level folders of livecpk content, matched case-insensitively by import.

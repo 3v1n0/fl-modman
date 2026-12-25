@@ -37,8 +37,8 @@ fn apply(ws: &mut Workspace) -> fl_core::Result<Option<u32>> {
     ws.apply(&ws.enabled(), "apply", true, true).map(|r| r.1)
 }
 
-/// The faces pack, the commentary cpk (replaces a base `.cpk`, hardlinked) and a Lua module that
-/// replaces the base `nets.lua` (copied).
+/// The faces pack, the commentary cpk (replaces a base `.cpk`, symlinked on Unix) and a Lua
+/// module that replaces the base `nets.lua` (copied).
 fn import_mods(ws: &mut Workspace, name: &str) {
     let root = fresh(&format!("{name}-src"));
     let (faces, commentary) = sources(&root);
@@ -142,11 +142,17 @@ fn check_hashes_placed_files_and_check_full_hashes_everything() {
     apply(&mut ws).unwrap();
     assert_eq!(ws.check_game(false).unwrap().1, Vec::<String>::new());
 
-    // A placed file edited in place: plain check rehashes placed files.
-    edit_in_place(&game.join(FACE), b"FACE");
+    // A placed file edited in place: plain check rehashes placed files. Replace the symlink
+    // with a regular file first, so the edit does not reach the immutable payload.
+    let face = game.join(FACE);
+    if fs::symlink_metadata(&face).is_ok_and(|m| m.file_type().is_symlink()) {
+        fs::remove_file(&face).unwrap();
+        fs::write(&face, b"face").unwrap();
+    }
+    edit_in_place(&face, b"FACE");
     let bad = ws.check_game(false).unwrap().1;
     assert_eq!(bad, [format!("{FACE}: content changed")]);
-    edit_in_place(&game.join(FACE), b"face");
+    edit_in_place(&face, b"face");
 
     // A base file with a known hash, edited in place after a plan cached its hash: plain check
     // trusts size and mtime, --full reads it.

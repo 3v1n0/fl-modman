@@ -1,4 +1,4 @@
-//! Disk usage and bulk remove on a copy of the fixture game: hardlinked vs copied payloads,
+//! Disk usage and bulk remove on a copy of the fixture game: linked vs copied payloads,
 //! reclaimable bytes, staging leftovers, and `remove_disabled` keeping enabled or applied mods.
 
 mod common;
@@ -33,12 +33,14 @@ fn usage_splits_shared_and_workspace_only_bytes() {
     let u = ws.usage().unwrap();
     assert!(u.same_fs);
     let [f, c] = &u.mods[..] else { panic!("{u:?}") };
-    // `download/*.cpk` is hardlinked into the game ("new cpk", 7 bytes); face.bin is copied.
+    // On Unix both payload files are symlinked into the game: the cpk ("new cpk", 7 bytes)
+    // and face.bin (4 bytes). On Windows only the .cpk is hardlinked on one filesystem.
     assert_eq!(
         (c.id.as_str(), c.enabled, c.applied, c.shared),
         ("commentary", true, true, 7)
     );
-    assert_eq!((f.id.as_str(), f.shared), ("faces", 0));
+    let face_shared = if cfg!(unix) { 4 } else { 0 };
+    assert_eq!((f.id.as_str(), f.shared), ("faces", face_shared));
     for m in [f, c] {
         assert_eq!(
             m.bytes,
@@ -187,7 +189,7 @@ fn removing_a_once_linked_mod_leaves_the_kept_mods_files_untouched() {
     import(&mut ws, &src.join("reshade"), Options::default()).unwrap();
     import(&mut ws, &commentary, Options::default()).unwrap();
     apply(&mut ws);
-    // Both payloads were hardlinked into the game (.dll and .cpk).
+    // Both payloads were linked into the game (Unix symlinks; Windows .dll and .cpk hardlinks).
     let u = ws.usage().unwrap();
     assert!(u.mods.iter().all(|m| m.shared > 0), "{u:?}");
 
@@ -199,7 +201,11 @@ fn removing_a_once_linked_mod_leaves_the_kept_mods_files_untouched() {
     assert_eq!(tree(&game), before, "the game is byte for byte the same");
     assert_eq!(fs::read(game.join("dxgi.dll")).unwrap(), b"dll");
     let u = ws.usage().unwrap();
-    assert_eq!((u.mods[0].id.as_str(), u.mods[0].shared), ("reshade", 3));
+    let shared = if cfg!(unix) { 5 } else { 3 };
+    assert_eq!(
+        (u.mods[0].id.as_str(), u.mods[0].shared),
+        ("reshade", shared)
+    );
 }
 
 #[test]

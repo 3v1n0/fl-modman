@@ -1,12 +1,13 @@
 //! Disk usage of the workspace (`fl-modman usage`, the GUI Storage tab). Stat only, no hashing,
-//! symlinks never followed.
+//! symlinked workspace folders are not followed.
 //!
-//! **Shared bytes.** Apply hardlinks a payload file into the game when both are on one
-//! filesystem, so the bytes exist once. A payload file counts as shared when the file at its
-//! tree path in the game has the same (device, inode): that is exactly the hardlink apply made.
-//! A copy, a file another mod won, or a link made by something else does not count. It costs
-//! one extra `lstat` per placed file of an applied mod. (`nlink > 1` alone would be cheaper but
-//! would also count links fl-modman did not make.)
+//! **Shared bytes.** Apply symlinks a payload file into the game on Unix, and on Windows
+//! hardlinks it when both are on one filesystem, so the bytes exist once. A payload file counts
+//! as shared when the file at its tree path in the game is that payload's file: a symlink whose
+//! target resolves to the same (device, inode), or a hardlink with the same (device, inode).
+//! A copy, a file another mod won, or a link to another file does not count. It costs one extra
+//! `lstat` (and one `stat` for a symlink) per placed file of an applied mod. (`nlink > 1` alone
+//! would be cheaper but would also count links fl-modman did not make.)
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -62,8 +63,8 @@ pub struct Usage {
     pub staging: u64,
     /// The whole workspace folder.
     pub total: u64,
-    /// Workspace and game on one filesystem; otherwise apply copies and every applied byte
-    /// exists twice.
+    /// Workspace and game on one filesystem. On Windows, otherwise apply copies instead of
+    /// hardlinking and every applied byte exists twice; Unix symlinks work across filesystems.
     pub same_fs: bool,
     /// What could not be measured (a symlinked or missing mod folder, a broken mod, no game).
     pub notes: Vec<String>,
@@ -86,6 +87,12 @@ impl Usage {
             .map(|m| m.id.clone());
         mods.chain(self.orphans.iter().map(|o| o.0.clone()))
             .collect()
+    }
+
+    /// Whether the UI should warn that applied files are duplicated across filesystems. Only
+    /// Windows copies on different volumes; Unix symlinks share the payload regardless.
+    pub fn copies_across_filesystems(&self) -> bool {
+        cfg!(windows) && !self.same_fs
     }
 }
 
@@ -112,7 +119,7 @@ impl Freed {
     }
 }
 
-/// Hardlinks need one filesystem: the workspace and the game share a device id.
+/// Windows hardlinks need one filesystem: the workspace and the game share a device id.
 pub fn same_filesystem(workspace_dev: u64, game_dev: u64) -> bool {
     workspace_dev == game_dev
 }
@@ -206,10 +213,14 @@ impl Workspace {
                                 continue;
                             };
                             let placed_path = self.state.game.join(path);
-                            let placed = fs::symlink_metadata(&placed_path);
-                            if *fid != (0, 0)
-                                && placed.is_ok_and(|p| file_id(&placed_path, &p) == *fid)
-                            {
+                            let same = |m: &fs::Metadata| file_id(&placed_path, m) == *fid;
+                            let linked = match fs::symlink_metadata(&placed_path) {
+                                Ok(m) if m.file_type().is_symlink() => fs::metadata(&placed_path)
+                                    .is_ok_and(|target| target.is_file() && same(&target)),
+                                Ok(m) => m.is_file() && same(&m),
+                                Err(_) => false,
+                            };
+                            if *fid != (0, 0) && linked {
                                 shared.insert(&put.source);
                             }
                         }

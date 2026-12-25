@@ -106,9 +106,9 @@ fn a_put_in_another_case_keeps_and_restores_the_base_file() {
     assert_eq!(tree(&game), day0, "disabling restores the base file");
 }
 
-#[cfg(unix)] // inode check; the Windows hardlink path is checked on a device
+#[cfg(unix)]
 #[test]
-fn heavy_assets_are_hardlinked_and_text_is_copied() {
+fn assets_are_symlinked_and_scripts_and_text_are_copied() {
     use std::os::unix::fs::MetadataExt;
     let (game, mut ws) = setup("ws-links");
     let lua = fresh("ws-links-lua");
@@ -123,24 +123,40 @@ fn heavy_assets_are_hardlinked_and_text_is_copied() {
     apply(&mut ws).unwrap();
     let ino = |p: &std::path::Path| fs::metadata(p).unwrap().ino();
     let mods = ws.dir.join("mods");
-    assert_eq!(
-        ino(&game.join(CPK)),
-        ino(&mods.join("commentary").join(CPK))
-    );
-    assert_ne!(
-        ino(&game.join(FACE)),
-        ino(&mods.join("faces/Faces Pack/common/character0/face.bin"))
-    );
-    assert_ne!(
-        ino(&game.join("SiderAddons/modules/Cam.lua")),
-        ino(&mods.join("ws-links-lua/modules/Cam.lua"))
-    );
-    assert!(
-        !fs::symlink_metadata(game.join(FACE))
-            .unwrap()
-            .file_type()
-            .is_symlink()
-    );
+    let linked = |game_path: &str, payload: &str, id: &str| {
+        let p = game.join(game_path);
+        let meta = fs::symlink_metadata(&p).unwrap();
+        assert!(meta.file_type().is_symlink(), "{game_path} is a symlink");
+        let target = fs::read_link(&p).unwrap();
+        assert_eq!(
+            target,
+            fs::canonicalize(mods.join(id).join(payload)).unwrap(),
+            "{game_path} points at its payload"
+        );
+        assert_eq!(ino(&p), ino(&mods.join(id).join(payload)));
+    };
+    linked(CPK, CPK, "commentary");
+    linked(FACE, "Faces Pack/common/character0/face.bin", "faces");
+    for (game_path, payload) in [
+        ("SiderAddons/modules/Cam.lua", "modules/Cam.lua"),
+        ("SiderAddons/modules/Cam.ini", "modules/Cam.ini"),
+    ] {
+        let p = game.join(game_path);
+        assert!(
+            !fs::symlink_metadata(&p).unwrap().file_type().is_symlink(),
+            "{game_path} is copied"
+        );
+        assert_ne!(ino(&p), ino(&mods.join("ws-links-lua").join(payload)));
+    }
+}
+
+/// Replaces a placed file with different bytes, removing a symlink first so the hand edit
+/// does not reach the immutable payload.
+fn replace_placed(path: &std::path::Path, bytes: &[u8]) {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        fs::remove_file(path).unwrap();
+    }
+    fs::write(path, bytes).unwrap();
 }
 
 #[cfg(unix)]
@@ -242,7 +258,7 @@ fn drift_is_refused_then_restored_or_accepted() {
     apply(&mut ws).unwrap();
 
     // A file the tool placed is edited by hand: refuse, then restore.
-    fs::write(game.join(FACE), "hacked").unwrap();
+    replace_placed(&game.join(FACE), b"hacked");
     let err = apply(&mut ws).unwrap_err().to_string();
     assert!(err.contains(FACE) && err.contains("accept-drift"), "{err}");
     ws.restore().unwrap();
@@ -331,7 +347,7 @@ fn a_base_file_no_mod_touches_is_not_drift() {
     assert_eq!(now, want);
 
     // A file fl-modman placed and edited by hand is still drift, and only it.
-    fs::write(game.join(FACE), "hand edit").unwrap();
+    replace_placed(&game.join(FACE), b"hand edit");
     let err = apply(&mut ws).unwrap_err().to_string();
     assert!(
         err.contains(FACE) && err.contains("1 file(s) changed"),
