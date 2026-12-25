@@ -72,7 +72,7 @@ installed (base)" card opens with A, one row per item).
 1. **Pick game** (no workspace): detected installs paired with their prefixes, "Choose another folder…" and
    "Choose a Wine prefix…" (in-app browser), "Scan again". The choice is always confirmed, then init scans the game.
 2. **My mods**: the ordered list (the lower mod wins) as rows with ON/OFF, type and file count, move mode / drag,
-   ⚠ "X overrides N file(s) of Y" badges, the collapsed "Already installed (base)" card, and **Apply changes** → plan summary → confirm → apply. An interrupted generation shows Finish / Roll
+   ⚠ "X overrides N file(s) of Y" badges, the collapsed "Already installed (base)" card, and **Apply changes** → plan summary (directory links are reported as `Link N folder(s)` instead of their files) → confirm → apply. An interrupted generation shows Finish / Roll
    back; drift shows the changed files with Accept as new base / Restore.
 3. **Add mod**: browse to a zip/7z/rar or folder → import → preview (type, root, files, conflicts, and a ⚠ line when the install was guessed or a green line when the catalog knows the file) → Keep or
    Discard. An archive the built-in catalog knows is imported with its release's manifest and the preview names it
@@ -108,12 +108,12 @@ installed (base)" card opens with A, one row per item).
    it cannot install, shows `fl-modman Y is available: <releases page>` on the banner (unless a message is
    showing) and, for the release, on the card.
 6. **Storage**: measured on a background thread when the tab opens and after Free, never per frame
-   (`Workspace::usage`, stat only). A ⚠ line when the workspace and the game are on different filesystems, a
-   compact Workspace card (two text lines: mods, only in the workspace, originals, history, staging leftovers, total;
-   what can be freed in its title), then one focusable row per mod: id, state (applied / on, not applied yet / off,
-   still in the game / off), size
-   and bytes shared with the game (only `hardlink_ext` assets can be; copied files and files a lower mod overrides
-   are not), then orphan folders. Notes (a symlinked or missing mod folder, a broken mod, no
+   (`Workspace::usage`, stat only). On Windows, a ⚠ line when the workspace and the game are on different
+   filesystems (Unix symlinks work across filesystems); a compact Workspace card (two text lines: mods, only in
+   the workspace, originals, history, staging leftovers, total; what can be freed in its title), then one focusable
+   row per mod: id, state (applied / on, not applied yet / off, still in the game / off), size
+   and bytes shared with the game (Unix symlinks and Windows `hardlink_ext` hardlinks; copied files and files a
+   lower mod overrides are not), then orphan folders. Notes (a symlinked or missing mod folder, a broken mod, no
    game folder) show as ⚠ lines; if measuring failed the tab says so (open it again to retry). **Free X** (only when
    something is reclaimable) lists what goes in a confirm that opens on Cancel; Delete runs `remove_disabled` on
    exactly that list (`Act::Free`), reports what was freed and anything kept, and measures again.

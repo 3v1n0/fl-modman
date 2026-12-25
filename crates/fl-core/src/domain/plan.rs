@@ -50,6 +50,15 @@ impl Op {
     }
 }
 
+/// A directory symlink planned for a wholly-owned payload subtree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirLink {
+    pub path: String,
+    pub by: String,
+    pub files: usize,
+    pub bytes: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub target: String,
@@ -60,6 +69,8 @@ pub struct Plan {
     /// Deletions (deepest first), then puts, then document edits: content is in place
     /// before the documents that activate it.
     pub ops: Vec<Op>,
+    /// Directories linked as one symlink instead of placing their files one by one.
+    pub dir_links: Vec<DirLink>,
     pub conflicts: Vec<Conflict>,
     pub warnings: Vec<String>,
 }
@@ -141,6 +152,7 @@ pub fn plan(
         version: base.version.clone(),
         mods: desired.mods.clone(),
         ops: dels.into_iter().chain(puts).chain(docs).collect(),
+        dir_links: Vec::new(),
         conflicts: desired.conflicts.clone(),
         warnings: desired.warnings.clone(),
     }
@@ -187,6 +199,13 @@ impl Plan {
             .filter_map(|w| hide(w))
             .map(|h| h.0)
             .collect();
+        let in_link = |p: &str| {
+            self.dir_links.iter().any(|l| {
+                p.len() > l.path.len()
+                    && p.starts_with(&l.path)
+                    && p.as_bytes()[l.path.len()] == b'/'
+            })
+        };
         let mut groups: BTreeMap<(&str, Replaces), (usize, u64, &str)> = BTreeMap::new();
         let (mut n_put, mut n_del, mut n_doc, mut bytes) = (0, 0, 0, 0);
         for op in &self.ops {
@@ -204,6 +223,9 @@ impl Plan {
                     replaces,
                     ..
                 } => {
+                    if in_link(path) {
+                        continue;
+                    }
                     (n_put, bytes) = (n_put + 1, bytes + size);
                     let by = by.as_deref().unwrap_or("base");
                     let g = groups.entry((by, *replaces)).or_insert((0, 0, path));
@@ -237,6 +259,16 @@ impl Plan {
                 human_size(size)
             );
         }
+        for l in &self.dir_links {
+            let _ = writeln!(
+                s,
+                "  + link  {}   {} files   {}   {}",
+                printable(&l.path),
+                l.files,
+                human_size(l.bytes),
+                l.by
+            );
+        }
         for c in &self.conflicts {
             let _ = writeln!(s, "  ! {c} (e.g. {})", printable(&c.items[0].to_string()));
         }
@@ -245,9 +277,21 @@ impl Plan {
             let _ = writeln!(s, "  {mark} {w}");
         }
         let (size, n_conf) = (human_size(bytes), self.conflicts.len());
+        let mut summary = format!("Plan: {n_put} put ({size})");
+        if !self.dir_links.is_empty() {
+            let files: usize = self.dir_links.iter().map(|l| l.files).sum();
+            let bytes: u64 = self.dir_links.iter().map(|l| l.bytes).sum();
+            let _ = write!(
+                summary,
+                ", {} link ({} files, {})",
+                self.dir_links.len(),
+                files,
+                human_size(bytes)
+            );
+        }
         let _ = writeln!(
             s,
-            "Plan: {n_put} put ({size}), {n_del} del, {n_doc} docs, {n_conf} conflicts."
+            "{summary}, {n_del} del, {n_doc} docs, {n_conf} conflicts."
         );
         s
     }

@@ -52,9 +52,22 @@ pub fn overlap(id: &str, conflicts: &[Conflict]) -> (usize, usize) {
 pub fn plan_summary(plan: &Plan) -> String {
     let (mut puts, mut bytes, mut dels, mut docs) = (0, 0, 0, Vec::new());
     let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+    let in_link = |p: &str| {
+        plan.dir_links.iter().any(|l| {
+            p.len() > l.path.len() && p.starts_with(&l.path) && p.as_bytes()[l.path.len()] == b'/'
+        })
+    };
     for op in &plan.ops {
         match op {
-            Op::Put { size, by: who, .. } => {
+            Op::Put {
+                path,
+                size,
+                by: who,
+                ..
+            } => {
+                if in_link(path) {
+                    continue;
+                }
                 (puts, bytes) = (puts + 1, bytes + size);
                 *by.entry(who.as_deref().unwrap_or("game (restored)"))
                     .or_default() += 1;
@@ -63,9 +76,28 @@ pub fn plan_summary(plan: &Plan) -> String {
             Op::Doc { path, .. } => docs.push(path.rsplit('/').next().unwrap_or(path)),
         }
     }
-    let mut s = format!("Place {puts} file(s), {}\n", human_size(bytes));
-    for (who, n) in by {
-        s += &format!("    {n} from {who}\n");
+    let mut s = String::new();
+    if !plan.dir_links.is_empty() {
+        let files: usize = plan.dir_links.iter().map(|l| l.files).sum();
+        let size: u64 = plan.dir_links.iter().map(|l| l.bytes).sum();
+        s += &format!(
+            "Link {} folder(s) ({files} file(s), {})\n",
+            plan.dir_links.len(),
+            human_size(size)
+        );
+        let mut link_by: BTreeMap<&str, usize> = BTreeMap::new();
+        for l in &plan.dir_links {
+            *link_by.entry(&l.by).or_default() += 1;
+        }
+        for (who, n) in link_by {
+            s += &format!("    {n} folder(s) from {who}\n");
+        }
+    }
+    if puts > 0 || plan.dir_links.is_empty() {
+        s += &format!("Place {puts} file(s), {}\n", human_size(bytes));
+        for (who, n) in by {
+            s += &format!("    {n} from {who}\n");
+        }
     }
     s += &format!("Remove {dels} file(s)\nUpdate {} document(s)", docs.len());
     if !docs.is_empty() {
@@ -1018,6 +1050,39 @@ mod tests {
     }
 
     #[test]
+    fn plan_summary_reports_a_directory_link_instead_of_its_files() {
+        use fl_core::plan::DirLink;
+        let put = |path: &str| Op::Put {
+            path: path.into(),
+            b3: String::new(),
+            size: 1024,
+            by: Some("a".into()),
+            replaces: Replaces::Nothing,
+        };
+        let plan = Plan {
+            target: "fl27".into(),
+            base_snapshot: String::new(),
+            exe_sha256: None,
+            version: None,
+            mods: vec!["a".into()],
+            ops: vec![put("Pack/a.dds"), put("Pack/b.dds")],
+            dir_links: vec![DirLink {
+                path: "Pack".into(),
+                by: "a".into(),
+                files: 2,
+                bytes: 2048,
+            }],
+            conflicts: vec![],
+            warnings: vec![],
+        };
+        assert_eq!(
+            plan_summary(&plan),
+            "Link 1 folder(s) (2 file(s), 2.0 KiB)\n    1 folder(s) from a\n\
+             Remove 0 file(s)\nUpdate 0 document(s)\n0 conflict(s), the lower mod wins\n"
+        );
+    }
+
+    #[test]
     fn plan_summary_counts_puts_dels_docs_and_conflicts() {
         let put = |path: &str, by: Option<&str>| Op::Put {
             path: path.into(),
@@ -1032,6 +1097,7 @@ mod tests {
             exe_sha256: None,
             version: None,
             mods: vec!["a".into(), "b".into()],
+            dir_links: Vec::new(),
             ops: vec![
                 Op::Del {
                     path: "x".into(),
