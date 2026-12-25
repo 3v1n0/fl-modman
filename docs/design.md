@@ -261,8 +261,11 @@ Two rules make this safe. Files are **never written in place**: always temp plus
 because the LAB shares inodes with stable. Store blobs are read-only, and `check` re-hashes linked blobs. A corrupted
 blob is re-extracted from its archive.
 
-**Symlinks are never used under the game root.** Behaviour under Wine/Sider is untested (SotA §4 Q7), and on
-Windows symlinks need Developer Mode or admin.
+On Linux, **symlinks are used under the game root** for mod payload files the game never rewrites (applied as
+absolute targets, with temp symlink + rename). Whole new folders with two or more such files owned by one mod
+become one directory symlink; a later change below it removes the link and recreates only the desired files.
+Runtime-rewritten `.ini` paths and `.lua` files are copied so the payload stays immutable; static `.ini` data is
+linked. Windows still uses hardlinks or copies, never symlinks (Developer Mode or admin is needed).
 
 ## 6. Game discovery
 

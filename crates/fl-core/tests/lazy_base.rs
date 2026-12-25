@@ -142,13 +142,10 @@ fn check_hashes_placed_files_and_check_full_hashes_everything() {
     apply(&mut ws).unwrap();
     assert_eq!(ws.check_game(false).unwrap().1, Vec::<String>::new());
 
-    // A placed file edited in place: plain check rehashes placed files. Replace the symlink
-    // with a regular file first, so the edit does not reach the immutable payload.
+    // A placed file edited in place: plain check rehashes placed files. Break links above it
+    // first, so the edit does not reach the immutable payload.
+    break_placed_links(&game, FACE);
     let face = game.join(FACE);
-    if fs::symlink_metadata(&face).is_ok_and(|m| m.file_type().is_symlink()) {
-        fs::remove_file(&face).unwrap();
-        fs::write(&face, b"face").unwrap();
-    }
     edit_in_place(&face, b"FACE");
     let bad = ws.check_game(false).unwrap().1;
     assert_eq!(bad, [format!("{FACE}: content changed")]);

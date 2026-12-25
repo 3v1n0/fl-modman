@@ -3,7 +3,7 @@
 # fl-modman
 
 **Mods for SP Football Life 2027 on Linux and Windows, without the mess.** You keep one list of mods.
-fl-modman works out what to copy and which `sider.ini` lines to add, shows you the plan,
+fl-modman works out what to place or copy and which `sider.ini` lines to add, shows you the plan,
 applies it, and can undo any apply. Made to be driven with a gamepad, from Steam Gaming Mode.
 
 [![Linux](media/badges/linux.svg)](#install)
@@ -56,8 +56,10 @@ replacements and loose files in the game folder.
 <img src="media/add-mod.webp" width="100%" alt="Add mod: a file picker in a Downloads folder with zip and rar mods, and the Up one folder and Import this folder buttons">
 
 Pick a zip, 7z or rar, or a folder you already extracted. fl-modman finds the mod inside, works out
-its type and adds it at the bottom of the list. After Keep you stay in the same folder for the next
-one, and the picker opens there on the next start. Mods with odd layouts take a small
+its type and adds it at the bottom of the list. An imported folder is moved into the workspace, not
+copied, so you do not keep a second copy in Downloads; readme files, pictures and other files
+fl-modman does not install stay in the source folder. After Keep you stay in the same folder for
+the next one, and the picker opens there on the next start. Mods with odd layouts take a small
 [`mod.toml`](docs/mod-toml.md); [`catalog/`](catalog) has ready-made ones for some public mods
 (links only, no mod files). fl-modman knows the archives the catalog lists and then needs no
 `mod.toml` from you ([CLI](#cli)).
@@ -105,8 +107,11 @@ switched off and no longer applied, plus leftovers of failed imports, and after 
 exactly that list (the same rule as `fl-modman remove --disabled`). Nothing is deleted while the
 game runs.
 
-Switched-off mods keep their files until you free them, and big asset files are shared with the
-game instead of copied when both are on the same drive. Details in
+Switched-off mods keep their files until you free them. On Linux the game files are symlinks to
+the mod's payload in the workspace, so mods take no extra space in the game folder and work even
+when the workspace is on another drive; a new folder holding several of one mod's files is linked
+as one directory symlink. Runtime-written `.ini` files and `.lua` scripts are copied; static `.ini` data is linked. On Windows,
+asset files are hardlinked when both are on the same drive, and copied otherwise. Details in
 [docs/engine.md](docs/engine.md#where-the-space-goes).
 
 ## Install
@@ -300,7 +305,7 @@ the next person.
 > [!WARNING]
 > **Mods can contain code.** `.lua` modules run inside the game through Sider, `.addon64` files are
 > ReShade add-ons (native code), and some mods ship `.exe` or `.dll` files. Install only mods from
-> sources you trust. fl-modman copies files; it does not scan or sandbox them.
+> sources you trust. fl-modman places or copies files; it does not scan or sandbox them.
 
 - fl-modman refuses to apply while the game is running.
 - A workspace made by an older version is upgraded when opened, after a copy of its control files
@@ -310,7 +315,8 @@ the next person.
   hash recorded the first time a mod replaces it; until then a change in size or date counts as
   changed.
 - Archives are extracted into an empty folder and rejected if they hold symlinks or paths that
-  point outside it.
+  point outside it. Folder imports move payload files into the workspace and put them back if the
+  import fails.
 - fl-modman does not edit Steam files. `fl-modman doctor` prints the Proton launch options to paste
   yourself.
 

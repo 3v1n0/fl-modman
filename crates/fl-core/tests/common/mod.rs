@@ -143,6 +143,37 @@ pub fn copy_dir(src: &Path, dst: &Path) {
     }
 }
 
+/// Removes a placed file or turns any directory symlink above it into a real folder, so a test
+/// editing the game path never writes through to the immutable mod payload.
+pub fn break_placed_links(game: &Path, rel: &str) {
+    let path = game.join(rel);
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        let target = fs::canonicalize(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::copy(target, &path).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        let parts: Vec<&str> = rel.split('/').collect();
+        let mut at = game.to_path_buf();
+        for part in &parts[..parts.len() - 1] {
+            at.push(part);
+            if fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+                let target = fs::canonicalize(fs::read_link(&at).unwrap()).unwrap();
+                fs::remove_file(&at).unwrap();
+                copy_dir(&target, &at);
+                break;
+            }
+        }
+    }
+}
+
+/// Replaces a placed game file with different bytes without touching the mod payload.
+pub fn replace_placed(game: &Path, rel: &str, bytes: &[u8]) {
+    break_placed_links(game, rel);
+    fs::write(game.join(rel), bytes).unwrap();
+}
+
 /// Every file under `root` with its bytes.
 pub fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {

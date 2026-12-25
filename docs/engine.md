@@ -16,7 +16,7 @@ engine behind the future GUI and a dev/test tool, not a polished user interface.
 | `originals/<path>` | A base file, kept once just before a mod first replaces or hides it. Undo copies it back. |
 | `history/NNNN.toml` | A generation: `status` (`in-progress`, `complete`, `rolled-back`), `note`, `base`, `mods` (the mods in effect), `files` (paths whose expected content differs from the base), `hidden` (base files its mods hide). Base + `files` − `hidden` = the full expected tree. |
 | `hashes.json` | Hash cache: path → size, mtime, BLAKE3 of the known paths a plan hashed. Files are rehashed only when size or mtime change; rewritten only when it changed. Init does not write it. |
-| `staging/` | Import scratch space. Deleted after a successful import. |
+| `staging/` | Import scratch space. Deleted after a successful import. A folder import moves its payload files here instead of copying them. |
 | `settings.dat.bak-<ms>`, `GRAPHICS000000.bak-<ms>` | A copy of each file a `settings set` changes, taken before it writes. |
 
 ## Commands
@@ -185,12 +185,13 @@ own kind and the `mod.toml` holds the union of their `put`, `cpk_root`, `lua_mod
 catalog's multi-part mods (`catalog/referee-kit-server-2526/mod.toml`); two roots putting the same path are refused. `--team` on anything but a generated
 stadium or kits manifest is an error. `--manifest` copies the given `mod.toml` instead of generating one; it must load against
 the payload as staged (every `put.from` matches a file; a folder of loose files is staged under `game/`), and when a `from` matches nothing the error lists the staged top folders. The mod is built in `staging/` and moved to `mods/` only once its
-`mod.toml` loads; it is enabled at the bottom of the list.
+`mod.toml` loads; it is enabled at the bottom of the list. An imported folder is moved, not copied: its payload files are renamed into
+`staging/` (copying and deleting only when the source is on another filesystem), a failed package validation or import puts every moved file back in the source, and after success the emptied source folders are removed. Documentation, readme files and roots that were not selected stay where they were. Archives keep their payload moving out of `staging/archive/` into the package.
 
 **Sider layout.** Without `--root` or `--type`, candidates that are the parts of one Sider layout import together as one
 mod. The layout is one folder holding `modules/` (a Lua candidate), `livecpk/<name>/` folders (livecpk candidates) and
 `content/`, in any letter case, with at least two parts and at least one of `modules/` or `content/`; everything else in
-that folder and beside its wrapper folders must be documentation, media or a tutorial video. `content/` is copied whole
+that folder and beside its wrapper folders must be documentation, media or a tutorial video. `content/` is installed whole
 to `SiderAddons/content/`, its top-level text and pictures included. It is not a layout, and import asks as before, when:
 a part is of another kind (a `.dll` in `modules/`, a `stadium*` name anywhere in `content/`), a livecpk folder is named like a layout
 folder, a layout folder appears in two spellings, a layout folder is a link, or only livecpk folders are there (they may
@@ -353,17 +354,30 @@ the base, the hide is then a no-op and disabling the mod restores nothing. `chec
 whose name or argv[0] file name is `FL_2027.exe`), and on drift. Then: check every source exists with the size the
 plan expects (a stat, not a hash; a full rehash is `check`), write
 `history/NNNN.toml` as `in-progress`, apply deletes → puts → documents file by file, mark `complete`. Every write is
-temp file (`<path>.flmm-tmp`) + rename, never in place (the LAB instance shares hardlinks with the stable install); a
+temp file (`<path>.flmm-tmp`) + rename, never in place (the LAB instance shares files with the stable install); a
 rename that fails (a folder in the way) removes its temp file. `recover` (both ways) first removes the temp files of
 the interrupted generation's paths and the last complete one's, and after it the empty folders above the files the
 interrupted generation actually wrote (on disk at recover time, or as a temp file) that hold no base file. An empty
-folder that was already in the game and that the apply never wrote to stays. `.cpk .acb .awb .ftex
-.dll` are hardlinked when on one filesystem; everything else is copied; never symlinks. Folders emptied by a delete
-are removed.
+folder that was already in the game and that the apply never wrote to stays. On Unix, a file a mod puts is a
+symlink to its payload file in `mods/<id>/` (with an absolute target, made with a temp symlink and rename), so the
+bytes are never copied regardless of filesystem. Runtime-rewritten files stay copies: `.lua` and any path matching
+a target's `drift_ignore` globs (the module `.ini` files); other static `.ini` data such as `desktop.ini` is
+linked like any asset. When one mod maps two or more linkable payload files one-to-one into
+a destination folder wholly owned by that mod (every file below it comes from this mod or is a base file this mod
+overwrites and keeps in `originals/` first; no doc, hide, other mod content or extra path), the folder itself is
+one directory symlink to its payload folder instead. An existing per-file tree is collapsed into that directory
+link on apply; the plan reports it as `+ link  <path>  <N> files  <size>  <mod>` and counts it as one `link`
+rather than its files. If a later apply deletes, replaces or adds a file below a managed directory link, `realize`
+removes the whole link, skips deleting its files one by one, and recreates only the files still desired there;
+deleting or replacing a single-file link acts on the link itself. Operations therefore never delete or write
+through to the payload. A base file restored from `originals/` is copied (or hardlinked for `hardlink_ext`) rather than
+symlinked, so the kept original is never the live game file. On Windows, `hardlink_ext` files (`.cpk .acb .awb .ftex .dll` for FL27) are hardlinked when on one
+filesystem; everything else is copied; no symlinks. Folders emptied by a delete are removed.
 
 **Drift.** Only the paths that matter to the operation are checked, as Mod Organizer 2 and Vortex track only what
 they deploy: every path the last complete generation placed (its `files`, the documents included when they differ from
-the base), every path the plan would write, replace or remove, and the exe (its hash guards exe-bound mods). A base file
+the base), every path the plan would write, replace or remove, and the exe (its hash guards exe-bound mods). A game
+path apply symlinked is statted and hashed through the link, so its payload content is what drift compares. A base file
 no mod placed and the plan leaves alone (a cache, log or add-on file the game rewrites while it runs) is not drift and
 is not put back: apply, rollback, restore and recover leave it as it is, so a match never blocks apply nor costs the
 history. `check` lists it as information. A base file without a hash matches while its size and mtime equal the snapshot's
@@ -406,18 +420,21 @@ error: `get` says so and prints the rendering options, `set` still writes render
 `settings.dat` keys, and the GUI's Game settings explains it in place of the fields.
 
 **Usage.** `Workspace::usage` (`workspace/usage.rs`) walks the workspace with `symlink_metadata` only: no hashing,
-symlinks never followed. Per mod: files and bytes under `mods/<id>/`, and **shared** bytes: a payload file whose
-(device, inode) equals the file at its tree path in the game, i.e. the hardlink apply made. Only applied mods are
-checked (one extra `lstat` per put). `nlink > 1` was not used: it would also count links fl-modman did not make, and a
-payload another mod overrides. `only_here = bytes - shared` is therefore what the workspace adds on top of the
-game: files outside `hardlink_ext` (copied on purpose: the game or a Sider module may rewrite `.ini`/`.lua` in
-place), payload files a lower mod overrides (not placed at all), and every unapplied mod. Totals for `mods/`, `originals/`, `history/`, `staging/` and the whole folder;
-**orphans** are real folders under `mods/` that are not in the list. A symlinked or missing mod folder, a mod whose
-`mod.toml` does not load (shared = 0) and a missing game folder (`same_fs` assumed) become `notes`, not errors.
-**Reclaimable** = mods that are disabled and not in the last complete generation (the `remove` rule,
-`Workspace::removable`), orphans and `staging/`. `same_fs` compares the `st_dev` of the workspace and the game: on
-different filesystems apply copies (hardlinks need one filesystem; btrfs subvolumes count as different), so every
-applied byte is stored twice. Usage works during an interrupted apply (the CLI allows it before the pending check).
+symlinked workspace folders never followed. Per mod: files and bytes under `mods/<id>/`, and **shared** bytes: a
+payload file whose file at its tree path in the game is that payload's file, i.e. a Unix symlink (or a file below a
+directory symlink) whose target resolves to the same (device, inode), or a Windows hardlink with the same
+(device, inode). Only applied mods are checked (one extra `lstat` per put, plus one `stat` for a symlink). `nlink > 1` was not used: it would also count
+links fl-modman did not make, and a payload another mod overrides. `only_here = bytes - shared` is therefore what
+the workspace adds on top of the game: copied files (`.lua`, and any `drift_ignore` path such as runtime-written
+module `.ini` settings; on Windows also every file outside `hardlink_ext`), payload files a
+lower mod overrides (not placed at all), and every unapplied mod. Totals for `mods/`, `originals/`, `history/`,
+`staging/` and the whole folder; **orphans** are real folders under `mods/` that are not in the list. A symlinked or
+missing mod folder, a mod whose `mod.toml` does not load (shared = 0) and a missing game folder (`same_fs` assumed)
+become `notes`, not errors. **Reclaimable** = mods that are disabled and not in the last complete generation (the
+`remove` rule, `Workspace::removable`), orphans and `staging/`. `same_fs` compares the `st_dev` of the workspace and
+the game. On Windows different filesystems (btrfs subvolumes count as different) make hardlinks fall back to copies,
+so every applied byte is stored twice and `usage` warns; on Unix symlinks work across filesystems and the warning
+is not shown. Usage works during an interrupted apply (the CLI allows it before the pending check).
 
 **Remove.** Mod ids must be one plain path component. `remove <id>` and `remove --disabled`
 (`Workspace::remove_disabled`) are refused while the game runs or an apply is interrupted. `--disabled` without
@@ -476,7 +493,7 @@ it. The public API stays flat (`fl_core::{build, plan, manifest, import, setting
 | `kinds/` | `livecpk lua face kits stadium download loose` | One `ModKind` per mod type: `detect` (confidence that an extracted root is this kind), `contribute` (payload layout, puts, `cpk_root`/`lua_module`/`map_teams`/`kit_map`), `describe` (label, `--type` value). `KINDS` is a static registry; no runtime loading. |
 | `codec/` | `sider_ini map_teams settings_dat graphics` | Byte-exact codecs (`render(parse(x)) == x`; binary files write only documented bytes). |
 | `ports.rs` | | `Host`: the game-running check and archive extraction, the two things a Windows build would replace. |
-| `adapters/` | `linux fs detect update` | The Linux `Host` (`/proc`, in-process zip/7z/rar), the filesystem edge (atomic writes, hardlink-or-copy, walk, hashing: plain functions, `std::fs` is already portable), game discovery, the update download (`curl`) and file swap. |
+| `adapters/` | `linux fs detect update` | The Linux `Host` (`/proc`, in-process zip/7z/rar), the filesystem edge (atomic writes, hardlink-or-copy, Unix symlinks, moves, walk, hashing: plain functions, `std::fs` is already portable), game discovery, the update download (`curl`) and file swap. |
 | `workspace/` | `mod migrate apply scan index import settings usage` | State, history and generations; format migrations; apply/recover/restore/rollback/accept-drift with the drift check; cached scans and the base snapshot; `index.json` and package loading; import; `settings.dat` + `GRAPHICS000000` files; disk usage. |
 
 **Add a mod kind:** write `kinds/<kind>.rs` with a unit struct implementing `ModKind` (`detect` returns 0 or a
@@ -489,7 +506,7 @@ cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 
 Tests run on synthetic trees copied into the cargo tmpdir (never a real game): codec round trips, fixture plans,
 conflicts, T5/T7 property tests (seeded xorshift), import of each type (wrappers, ambiguity, zip, 7z, a Stadium Server folder, `--team` misuse, `--manifest`), mod versions (recognition by hash, explicit flags, two layouts of one mod, `--update`, rollback to the old version; synthetic archives and catalog), apply →
-disable all → rollback byte-identical round trip, crash recovery, drift refuse/restore/accept, a base file no mod touches changing without blocking apply or rollback, hardlink vs copy, the
+disable all → rollback byte-identical round trip, crash recovery, drift refuse/restore/accept, a base file no mod touches changing without blocking apply or rollback, symlink vs copy (and Windows hardlink vs copy), folder import moves and rollback, the
 running-game check, a synthetic 612-byte `settings.dat` and 19-byte `GRAPHICS000000` (the spec's preset rows byte for byte), discovery on a synthetic home, the payload index (plan unchanged by a same-size payload edit that `check` reports,
 lazy index migration), the lazy base (init reads no file contents, touched base files hashed and kept, size/mtime
 drift, `check` vs `check --full`), workspaces frozen from the v0.3.0 and v0.4.1 binaries migrated and then applying,
@@ -518,19 +535,29 @@ What the Storage tab and `fl-modman usage` count, and why.
 
 - **Mods you switch off keep their files** in the workspace until you remove them. Switching a mod
   off and applying takes it out of the game, not off the disk.
-- **Big asset files are shared, not copied**, when the workspace and the game are on the same
-  drive: the game file and the mod file are one file on disk (a hardlink). Only asset types the game
-  never rewrites are shared: `.cpk`, `.acb`, `.awb`, `.ftex` and `.dll`
-  ([`targets/fl27.toml`](../crates/fl-core/targets/fl27.toml)). Everything else (`.lua`, `.ini`,
-  `.dds`, `.exe`, text) is copied on purpose, because the game or a Sider module may rewrite it in
-  place (an `.ini` a module saves its options to, for example), and that must not change the mod's
-  own copy. If the workspace and the game are on different drives, nothing can be shared and every
-  applied file takes its space twice. The Storage tab warns when that happens. Keep the workspace next
-  to the game (the default) to avoid it.
+- **Mod payloads are linked, not copied.** On Linux, apply symlinks every placed file to its payload
+  in `mods/<id>/`, so the game reads the workspace copy directly even across filesystems. A new
+  folder holding two or more linkable files of one mod is linked as a single directory symlink; if
+  a later change touches a file below it, apply removes the whole link and recreates only the
+  desired files there. Files the game or a Sider module rewrites at runtime stay copies so a write
+  never reaches the immutable payload: `.lua`, and `drift_ignore` paths such as
+  `SiderAddons/modules/*.ini` and `SiderAddons/modules/*/*.ini` in
+  [`targets/fl27.toml`](../crates/fl-core/targets/fl27.toml). Static `.ini` data is linked.
+  Editing or deleting a file inside a directory symlink directly in the game folder reaches the
+  payload, as with any symlink. On Windows, symlinks are not used;
+  apply hardlinks the `hardlink_ext` assets (`.cpk`, `.acb`, `.awb`, `.ftex`, `.dll`) when the
+  workspace and game are on the same drive and copies everything else. On different drives Windows
+  copies every applied file and the Storage tab warns. Keep a Windows workspace next to the game
+  (the default) to avoid that.
+- **Imported folders are moved.** Adding a folder moves its payload into
+  `mods/<id>/` instead of keeping a second copy in Downloads; files fl-modman does not install
+  (readme files, pictures, unselected variants) and the source folder holding them stay. A failed
+  import moves the payload back.
 - **"Only here" is what the workspace adds on top of the game.** It is the sum of three things: the
   copied files above, files a mod lower in the list overrides (they are never placed, so they are
   not shared), and every mod that is switched off. For example, an 8.7 GiB graphics pack with
   5.8 GiB shared and 2.9 GiB only here can mean another pack overrides hundreds of its files. A mod
   that another mod overrides almost completely is a good candidate to switch off and free.
 - **Your downloaded archives are never deleted.** After an import you can delete the zip or rar
-  yourself; fl-modman keeps its own copy.
+  yourself; fl-modman keeps its own copy. For an extracted folder, the payload has moved into the
+  workspace; docs and unselected files stay behind.
